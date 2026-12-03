@@ -1,0 +1,322 @@
+[
+  {
+    "ticker": "GOVT_S",
+    "name": "Short Govt Bond Fund",
+    "asset_class": "fixed_income",
+    "sector": "government",
+    "risk_rating": 1,
+    "factor_betas": [
+      0.0,
+      0.3,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.005,
+    "alpha": 0.0,
+    "cost_bps": 2
+  },
+  {
+    "ticker": "MUNI",
+    "name": "Municipal Bond Fund",
+    "asset_class": "fixed_income",
+    "sector": "government",
+    "risk_rating": 1,
+    "factor_betas": [
+      0.0,
+      0.5,
+      0.1,
+      0.0
+    ],
+    "idio_vol": 0.01,
+    "alpha": 0.0,
+    "cost_bps": 3
+  },
+  {
+    "ticker": "GOVT_L",
+    "name": "Long Govt Bond Fund",
+    "asset_class": "fixed_income",
+    "sector": "government",
+    "risk_rating": 2,
+    "factor_betas": [
+      0.0,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.01,
+    "alpha": 0.0,
+    "cost_bps": 3
+  },
+  {
+    "ticker": "CORP_IG",
+    "name": "Investment Grade Credit",
+    "asset_class": "fixed_income",
+    "sector": "corporate_credit",
+    "risk_rating": 2,
+    "factor_betas": [
+      0.05,
+      0.7,
+      0.6,
+      0.0
+    ],
+    "idio_vol": 0.01,
+    "alpha": 0.0,
+    "cost_bps": 4
+  },
+  {
+    "ticker": "CORP_HY",
+    "name": "High Yield Credit",
+    "asset_class": "fixed_income",
+    "sector": "corporate_credit",
+    "risk_rating": 4,
+    "factor_betas": [
+      0.3,
+      0.3,
+      1.5,
+      0.0
+    ],
+    "idio_vol": 0.03,
+    "alpha": 0.0,
+    "cost_bps": 15
+  },
+  {
+    "ticker": "EM_DEBT",
+    "name": "EM Sovereign Debt",
+    "asset_class": "fixed_income",
+    "sector": "emerging_markets",
+    "risk_rating": 4,
+    "factor_betas": [
+      0.3,
+      0.5,
+      1.4,
+      0.2
+    ],
+    "idio_vol": 0.05,
+    "alpha": 0.0,
+    "cost_bps": 15
+  },
+  {
+    "ticker": "EQ_US",
+    "name": "US Large Cap Equity",
+    "asset_class": "equity",
+    "sector": "broad_equity",
+    "risk_rating": 3,
+    "factor_betas": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.03,
+    "alpha": 0.0,
+    "cost_bps": 3
+  },
+  {
+    "ticker": "EQ_DIV",
+    "name": "Dividend Equity",
+    "asset_class": "equity",
+    "sector": "broad_equity",
+    "risk_rating": 2,
+    "factor_betas": [
+      0.75,
+      0.2,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.04,
+    "alpha": 0.0,
+    "cost_bps": 4
+  },
+  {
+    "ticker": "EQ_TECH",
+    "name": "Technology Equity",
+    "asset_class": "equity",
+    "sector": "technology",
+    "risk_rating": 4,
+    "factor_betas": [
+      1.3,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.12,
+    "alpha": 0.01,
+    "cost_bps": 5
+  },
+  {
+    "ticker": "EQ_HLTH",
+    "name": "Healthcare Equity",
+    "asset_class": "equity",
+    "sector": "healthcare",
+    "risk_rating": 3,
+    "factor_betas": [
+      0.8,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.1,
+    "alpha": 0.0,
+    "cost_bps": 5
+  },
+  {
+    "ticker": "EQ_FIN",
+    "name": "Financials Equity",
+    "asset_class": "equity",
+    "sector": "financials",
+    "risk_rating": 3,
+    "factor_betas": [
+      1.1,
+      0.0,
+      0.3,
+      0.0
+    ],
+    "idio_vol": 0.1,
+    "alpha": 0.0,
+    "cost_bps": 5
+  },
+  {
+    "ticker": "EQ_ENGY",
+    "name": "Energy Equity",
+    "asset_class": "equity",
+    "sector": "fossil_fuels",
+    "risk_rating": 4,
+    "factor_betas": [
+      0.9,
+      0.0,
+      0.0,
+      0.8
+    ],
+    "idio_vol": 0.15,
+    "alpha": 0.0,
+    "cost_bps": 6
+  },
+  {
+    "ticker": "EQ_TOBC",
+    "name": "Tobacco Equity",
+    "asset_class": "equity",
+    "sector": "tobacco",
+    "risk_rating": 3,
+    "factor_betas": [
+      0.6,
+      0.1,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.1,
+    "alpha": 0.0,
+    "cost_bps": 6
+  },
+  {
+    "ticker": "EQ_DEFN",
+    "name": "Defense Equity",
+    "asset_class": "equity",
+    "sector": "defense",
+    "risk_rating": 3,
+    "factor_betas": [
+      0.8,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.12,
+    "alpha": 0.0,
+    "cost_bps": 6
+  },
+  {
+    "ticker": "EQ_SMALL",
+    "name": "Small Cap Equity",
+    "asset_class": "equity",
+    "sector": "broad_equity",
+    "risk_rating": 4,
+    "factor_betas": [
+      1.2,
+      0.0,
+      0.2,
+      0.0
+    ],
+    "idio_vol": 0.1,
+    "alpha": 0.0,
+    "cost_bps": 8
+  },
+  {
+    "ticker": "EQ_EM",
+    "name": "Emerging Markets Equity",
+    "asset_class": "equity",
+    "sector": "emerging_markets",
+    "risk_rating": 4,
+    "factor_betas": [
+      1.1,
+      0.0,
+      0.2,
+      0.3
+    ],
+    "idio_vol": 0.14,
+    "alpha": 0.0,
+    "cost_bps": 12
+  },
+  {
+    "ticker": "GOLD",
+    "name": "Gold",
+    "asset_class": "alternative",
+    "sector": "commodities",
+    "risk_rating": 3,
+    "factor_betas": [
+      0.0,
+      0.2,
+      0.0,
+      0.6
+    ],
+    "idio_vol": 0.12,
+    "alpha": 0.0,
+    "cost_bps": 8
+  },
+  {
+    "ticker": "REIT",
+    "name": "Real Estate (REIT)",
+    "asset_class": "alternative",
+    "sector": "real_estate",
+    "risk_rating": 3,
+    "factor_betas": [
+      0.8,
+      0.4,
+      0.2,
+      0.0
+    ],
+    "idio_vol": 0.1,
+    "alpha": 0.0,
+    "cost_bps": 8
+  },
+  {
+    "ticker": "INFRA",
+    "name": "Listed Infrastructure",
+    "asset_class": "alternative",
+    "sector": "infrastructure",
+    "risk_rating": 3,
+    "factor_betas": [
+      0.6,
+      0.3,
+      0.0,
+      0.1
+    ],
+    "idio_vol": 0.08,
+    "alpha": 0.0,
+    "cost_bps": 8
+  },
+  {
+    "ticker": "CRYPTO",
+    "name": "Digital Assets",
+    "asset_class": "alternative",
+    "sector": "digital_assets",
+    "risk_rating": 5,
+    "factor_betas": [
+      1.5,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "idio_vol": 0.55,
+    "alpha": 0.05,
+    "cost_bps": 50
+  }
+]

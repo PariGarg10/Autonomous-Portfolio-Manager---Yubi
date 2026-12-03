@@ -1,0 +1,390 @@
+"""Orchestrator: runs the agents over the simulated horizon.
+
+Daily cycle (all trades execute at today's close):
+
+  1. MarketFeed reveals today's closes (no lookahead).
+  2. Reference/mandate events are applied (downgrades, sanctions, profile changes).
+  3. RiskAgent updates market regime and each client's drawdown state.
+  4. For each client, the orchestrator decides whether to rebalance:
+     scheduled date, cash flow, passive compliance exception (drift / event),
+     drift from target, risk-state change, mandate or reference change.
+  5. Rebalance: PM proposes candidates -> ComplianceAgent reviews the simulated
+     post-trade state -> ExecutionAgent books the signed batch.
+  6. End of day: ComplianceAgent independently re-audits every account. Any
+     violation here is a *breach* (the headline metric that must be zero).
+
+A static "model portfolio" benchmark runs side by side on the same prices and
+flows, without the agent stack, so the value of the system can be measured.
+"""
+
+from __future__ import annotations
+
+import secrets
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .agents.compliance import ComplianceAgent, check_state, portfolio_weights
+from .agents.execution import Account, ExecutionAgent
+from .agents.portfolio_manager import PortfolioManagerAgent
+from .agents.research import Forecast, ResearchAgent
+from .agents.risk import RiskAgent
+from .clients import ClientSpec, amend_for_feasibility, rebase_mandate
+from .config import SimConfig
+from .domain import INVESTABLE_CLASSES, Mandate, Side
+from .ledger import AuditLedger
+from .market import TRADING_DAYS, MarketFeed, MarketPath
+from .optim import build_constraints, solve_feasible, solve_least_violation
+from .scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
+from .transition import apply_batch, nav
+from .universe import ReferenceData
+
+MAX_WITHDRAWAL_FRACTION = 0.95
+
+
+@dataclass
+class ClientBook:
+    spec: ClientSpec
+    mandate: Mandate
+    account: Account
+    stagger: int
+    target: np.ndarray | None = None
+    nav_end: list[float] = field(default_factory=list)
+    flows: list[float] = field(default_factory=list)
+    rebalances: int = 0
+    cures: int = 0
+    escalations: int = 0
+    deferred_flows: int = 0
+    turnover: float = 0.0
+    costs: float = 0.0
+    breach_days: int = 0
+    silent_breach_days: int = 0  # breach without a same-day escalation (must be 0)
+    escalated_day: int = -1
+    consecutive_escalations: int = 0
+    amendments: int = 0
+    methods: dict[str, int] = field(default_factory=dict)
+    # naive benchmark
+    bench_units: np.ndarray | None = None
+    bench_cash: float = 0.0
+    bench_policy: np.ndarray | None = None
+    bench_policy_cash: float = 0.0
+    bench_nav: list[float] = field(default_factory=list)
+    bench_breach_days: int = 0
+
+
+@dataclass
+class RunResult:
+    config: SimConfig
+    scenario: Scenario
+    books: list[ClientBook]
+    ledger: AuditLedger
+    rejected_clients: list[str]
+    stats: dict
+    tickers: tuple[str, ...]
+    regimes: np.ndarray
+
+
+class Orchestrator:
+    def __init__(self, config: SimConfig, ref: ReferenceData, clients: list[ClientSpec],
+                 market: MarketPath, scenario: Scenario):
+        self.cfg = config
+        self.ref = ref
+        self.market = market
+        self.scenario = scenario
+        self.feed = MarketFeed(market)
+        key = secrets.token_bytes(32)  # shared only by Compliance (sign) and Execution (verify)
+        self.compliance = ComplianceAgent(ref, key)
+        self.execution = ExecutionAgent(ref, key)
+        self.research = ResearchAgent(config.risk_free_rate)
+        self.risk = RiskAgent()
+        self.pm = PortfolioManagerAgent(ref, config.risk_free_rate, config.compliance_buffer,
+                                        config.cash_buffer, config.turnover_penalty)
+        self.ledger = AuditLedger()
+        self.books: list[ClientBook] = []
+        self.rejected: list[str] = []
+        self.independent_unsuitable_trades = 0
+        self.unapproved_bookings = 0
+        self.decision_latency: list[float] = []  # seconds per rebalance decision (PM + compliance + booking)
+        self._onboard(clients)
+
+    # ------------------------------------------------------------------ setup
+    def _onboard(self, clients: list[ClientSpec]) -> None:
+        for k, spec in enumerate(clients):
+            cons = build_constraints(spec.mandate, self.ref, 0.0, 0.0)
+            if solve_feasible(cons, self.ref.ratings) is None:
+                self.rejected.append(spec.client_id)
+                self.ledger.append(-1, "ONBOARDING_REJECTED", spec.client_id,
+                                   reason="mandate infeasible with current universe")
+                continue
+            acct = Account(spec.client_id, np.zeros(self.ref.n), float(spec.initial_capital))
+            book = ClientBook(spec, spec.mandate, acct, stagger=k % self.cfg.rebalance_interval)
+            book.bench_units = np.zeros(self.ref.n)
+            book.bench_cash = float(spec.initial_capital)
+            book.bench_policy, book.bench_policy_cash = self._model_portfolio(spec.mandate)
+            self.books.append(book)
+            self.ledger.append(-1, "ONBOARDED", spec.client_id, capital=spec.initial_capital,
+                               profile=spec.mandate.risk_profile,
+                               excluded=sorted(spec.mandate.excluded_sectors))
+
+    def _feasible(self, m: Mandate) -> bool:
+        return solve_feasible(build_constraints(m, self.ref, 0.002, 0.001), self.ref.ratings) is not None
+
+    def _new_mandate(self, t: int, old: Mandate, profile: int) -> Mandate:
+        """Accept a profile change; drop personal overrides if they make it infeasible."""
+        new = rebase_mandate(old, profile)
+        relaxed = False
+        if not self._feasible(new):
+            candidate = rebase_mandate(old, profile, keep_overrides=False)
+            if self._feasible(candidate):
+                new, relaxed = candidate, True
+        self.ledger.append(t, "MANDATE_CHANGE", old.client_id, profile=profile,
+                           single_name_cap=new.max_single_weight, override_relaxed=relaxed,
+                           feasible=self._feasible(new))
+        return new
+
+    def _review_desk(self, t: int, b: ClientBook) -> None:
+        """Simulated human review: the smallest documented relaxation that restores feasibility.
+
+        In production this is a ticket that needs client sign-off; here it is applied
+        automatically after the escalation SLA so that infeasible windows are bounded.
+        """
+        old = b.mandate
+        new = amend_for_feasibility(old, self.ref, self.cfg.compliance_buffer)
+        if new is None:
+            self.ledger.append(t, "MANDATE_AMENDMENT_FAILED", old.client_id)
+            return
+        b.mandate = new
+        b.amendments += 1
+        b.consecutive_escalations = 0
+        self.ledger.append(t, "MANDATE_AMENDED", old.client_id, actor="review_desk(simulated)",
+                           single_name_cap=[old.max_single_weight, new.max_single_weight],
+                           class_bands={c.value: [list(old.class_bands[c]), list(new.class_bands[c])]
+                                        for c in new.class_bands if old.class_bands[c] != new.class_bands[c]})
+
+    def _model_portfolio(self, m: Mandate) -> tuple[np.ndarray, float]:
+        """Naive static benchmark: band mid-points, equal split, inception eligibility."""
+        w = np.zeros(self.ref.n)
+        elig = self.ref.eligible(m)
+        for cls in INVESTABLE_CLASSES:
+            idx = np.flatnonzero(self.ref.class_masks[cls] & elig)
+            if len(idx):
+                lo, hi = m.class_bands[cls]
+                w[idx] = min((lo + hi) / 2 / len(idx), m.max_single_weight)
+        return w, 1.0 - w.sum()
+
+    # -------------------------------------------------------------- main loop
+    def run(self) -> RunResult:
+        t0 = time.perf_counter()
+        rf_daily = self.cfg.risk_free_rate / TRADING_DAYS
+        for t in range(self.feed.n_days):
+            prices = self.feed.advance()
+            flows_frac: dict[str, float] = {}
+            changed_clients: set[str] = set()
+            ref_changed = False
+            for ev in self.scenario.events.get(t, []):
+                if isinstance(ev, RatingChange):
+                    self.ref.set_rating(ev.ticker, ev.rating)
+                    ref_changed = True
+                    self.ledger.append(t, "RATING_CHANGE", None, ticker=ev.ticker, rating=ev.rating)
+                elif isinstance(ev, Restriction):
+                    self.ref.set_restricted(ev.ticker, ev.restricted)
+                    ref_changed = True
+                    self.ledger.append(t, "RESTRICTION", None, ticker=ev.ticker, restricted=ev.restricted)
+                elif isinstance(ev, ProfileChange):
+                    changed_clients.add(ev.client_id)
+                    for b in self.books:
+                        if b.spec.client_id == ev.client_id:
+                            b.mandate = self._new_mandate(t, b.mandate, ev.profile)
+                elif isinstance(ev, CashFlow):
+                    flows_frac[ev.client_id] = flows_frac.get(ev.client_id, 0.0) + ev.fraction
+            regime_flip = self.risk.update_market(self.feed.history())
+            if regime_flip:
+                self.ledger.append(t, "REGIME", None, stressed=self.risk.market_stressed)
+            forecast: list[Forecast] = []
+
+            def get_forecast() -> Forecast:
+                if not forecast:
+                    forecast.append(self.research.forecast(self.feed.history()))
+                return forecast[0]
+
+            for b in self.books:
+                acct = b.account
+                if acct.cash > 0:
+                    acct.cash *= 1 + rf_daily
+                if b.bench_cash > 0:
+                    b.bench_cash *= 1 + rf_daily
+                nav_now = nav(acct.units, acct.cash, prices)
+                prev = b.nav_end[-1] if b.nav_end else b.spec.initial_capital
+                risk_flip = self.risk.update_client(b.spec.client_id, nav_now / prev - 1 if prev > 0 else 0.0,
+                                                    b.mandate)
+                frac = flows_frac.get(b.spec.client_id, 0.0)
+                if b.spec.monthly_withdrawal and (t + b.stagger) % 21 == 0 and t > 0:
+                    frac -= b.spec.monthly_withdrawal
+                flow = max(frac * nav_now, -MAX_WITHDRAWAL_FRACTION * nav_now)
+
+                exceptions = check_state(acct.units, acct.cash, prices, b.mandate, self.ref)
+                reasons = []
+                if t == 0:
+                    reasons.append("initial_funding")
+                if (t + b.stagger) % self.cfg.rebalance_interval == 0:
+                    reasons.append("scheduled")
+                if flow:
+                    reasons.append("cash_flow")
+                if exceptions:
+                    reasons.append("passive_exception")
+                if b.spec.client_id in changed_clients:
+                    reasons.append("mandate_change")
+                if ref_changed:
+                    reasons.append("reference_change")
+                if risk_flip or regime_flip:
+                    reasons.append("risk_state")
+                if b.target is not None and nav_now > 0:
+                    w, _, _ = portfolio_weights(acct.units, acct.cash, prices)
+                    if np.abs(w - b.target).max() > self.cfg.drift_threshold:
+                        reasons.append("drift")
+                if reasons:
+                    get_forecast()  # shared across clients today; not part of per-client latency
+                    t1 = time.perf_counter()
+                    self._rebalance(t, b, prices, flow, exceptions, reasons, get_forecast)
+                    self.decision_latency.append(time.perf_counter() - t1)
+                eod = check_state(acct.units, acct.cash, prices, b.mandate, self.ref)
+                if eod:
+                    b.breach_days += 1
+                    if b.escalated_day != t:
+                        b.silent_breach_days += 1
+                    self.ledger.append(t, "EOD_BREACH", b.spec.client_id, violations=[str(v) for v in eod])
+                b.nav_end.append(nav(acct.units, acct.cash, prices))
+                b.flows.append(flow)
+                self._benchmark_step(t, b, prices, flow)
+
+        elapsed = time.perf_counter() - t0
+        stats = self._stats(elapsed)
+        # Wall-clock time is the only non-deterministic number; keep it out of the hash chain.
+        self.ledger.append(self.feed.n_days, "RUN_COMPLETE", None,
+                           **{k: v for k, v in stats.items()
+                              if k != "runtime_seconds" and not k.startswith("decision_latency")})
+        return RunResult(self.cfg, self.scenario, self.books, self.ledger, self.rejected, stats,
+                         self.ref.tickers, self.market.regimes[self.market.burn_in:])
+
+    # -------------------------------------------------------------- rebalance
+    def _rebalance(self, t, b: ClientBook, prices, flow, exceptions, reasons, get_forecast) -> None:
+        acct, m = b.account, b.mandate
+        cid = b.spec.client_id
+        w_now, c_now, nav_now = portfolio_weights(acct.units, acct.cash, prices)
+        if exceptions and t > 0:
+            b.cures += 1
+            self.ledger.append(t, "PASSIVE_EXCEPTION", cid, violations=[str(v) for v in exceptions])
+        vol_cap = self.risk.vol_budget(cid, m)
+        min_trade = max(50.0, 5e-4 * max(nav_now, 0.0))
+        fc = get_forecast()
+        for cand in self.pm.candidates(m, fc, w_now, c_now if nav_now > 0 else 1.0, vol_cap):
+            for mt in (min_trade, 0.0):
+                orders = self.pm.orders_for(cand.weights, cand.cash, acct.units, acct.cash, prices, flow, mt)
+                review = self.compliance.review(cid, t, m, acct.units, acct.cash, prices, orders, flow)
+                if review.approved is None:
+                    self.ledger.append(t, "REJECTED", cid, method=cand.method,
+                                       violations=[str(v) for v in review.violations])
+                    continue
+                self._book(t, b, review.approved, prices, cand.method, reasons)
+                b.target = cand.weights
+                b.consecutive_escalations = 0
+                return
+        # No candidate passed. Holding is acceptable only if the account is compliant as-is.
+        if not exceptions:
+            review = self.compliance.review(cid, t, m, acct.units, acct.cash, prices, [], flow)
+            if review.approved is not None:
+                self._book(t, b, review.approved, prices, "hold", reasons)
+                b.consecutive_escalations = 0
+                return
+        # No compliant portfolio exists today (e.g. the universe left too few eligible
+        # instruments). Escalate to a human, and meanwhile move toward compliance:
+        # sell what is unsuitable, never buy anything ineligible.
+        b.escalations += 1
+        b.escalated_day = t
+        b.consecutive_escalations += 1
+        if b.consecutive_escalations >= self.cfg.escalation_sla_days:
+            self._review_desk(t, b)  # takes effect from the next trading day
+        self.ledger.append(t, "ESCALATION", cid, reasons=reasons,
+                           detail="no compliant portfolio exists for this mandate today; "
+                                  "routed to human review, remediating toward compliance")
+        x = solve_least_violation(m, self.ref)
+        if x is not None:
+            for f in ((flow, 0.0) if flow else (0.0,)):
+                orders = self.pm.orders_for(x[:-1], float(x[-1]), acct.units, acct.cash, prices, f, 0.0)
+                review = self.compliance.review(cid, t, m, acct.units, acct.cash, prices, orders, f,
+                                                remediation=True)
+                if review.approved is None:
+                    self.ledger.append(t, "REJECTED", cid, method="remediation",
+                                       violations=[str(v) for v in review.violations])
+                else:
+                    self._book(t, b, review.approved, prices, "remediation", reasons)
+                    b.target = x[:-1]
+                    if flow and not f:
+                        b.deferred_flows += 1
+                    return
+        if flow:
+            b.deferred_flows += 1
+
+    def _book(self, t, b: ClientBook, batch, prices, method, reasons) -> None:
+        res = self.execution.execute(batch, b.account)
+        # Independent post-trade audit (does not reuse compliance's code path).
+        elig = self.ref.eligible(b.mandate)
+        for o in batch.orders:
+            if o.side is Side.BUY and not elig[o.instrument]:
+                self.independent_unsuitable_trades += 1
+        if np.any(b.account.units < 0) or b.account.cash < 0:
+            self.unapproved_bookings += 1
+        b.rebalances += 1 if batch.orders else 0
+        b.methods[method] = b.methods.get(method, 0) + 1
+        b.turnover += res.traded_notional / max(nav(b.account.units, b.account.cash, prices), 1e-9)
+        b.costs += res.costs
+        self.ledger.append(t, "EXECUTED", b.spec.client_id, method=method, reasons=reasons,
+                           digest=batch.digest, cash_flow=round(batch.cash_flow, 6),
+                           orders=[[self.ref.tickers[o.instrument], o.side.value, round(o.units, 8)]
+                                   for o in batch.orders],
+                           costs=round(res.costs, 6))
+
+    # -------------------------------------------------------------- benchmark
+    def _benchmark_step(self, t, b: ClientBook, prices, flow) -> None:
+        rebalance = t % 63 == 0 or (b.bench_cash + flow < 0)
+        if rebalance:
+            orders = self.pm.orders_for(b.bench_policy, b.bench_policy_cash, b.bench_units, b.bench_cash,
+                                        prices, flow, 0.0)
+            res = apply_batch(b.bench_units, b.bench_cash, prices, orders, flow, self.ref.cost)
+            b.bench_units, b.bench_cash = res.units, res.cash
+        else:
+            b.bench_cash += flow
+        if check_state(b.bench_units, b.bench_cash, prices, b.mandate, self.ref):
+            b.bench_breach_days += 1
+        b.bench_nav.append(nav(b.bench_units, b.bench_cash, prices))
+
+    # ------------------------------------------------------------------ stats
+    def _stats(self, elapsed: float) -> dict:
+        books = self.books
+        return {
+            "clients": len(books),
+            "clients_rejected_at_onboarding": len(self.rejected),
+            "trading_days": self.feed.n_days,
+            "eod_breach_days": sum(b.breach_days for b in books),
+            "silent_breach_days": sum(b.silent_breach_days for b in books),
+            "clients_with_infeasible_mandate_days": sum(1 for b in books if b.escalations),
+            "unsuitable_trades": self.independent_unsuitable_trades,
+            "unapproved_or_negative_bookings": self.unapproved_bookings,
+            "escalations": sum(b.escalations for b in books),
+            "mandate_amendments": sum(b.amendments for b in books),
+            "deferred_cash_flows": sum(b.deferred_flows for b in books),
+            "passive_exceptions_cured": sum(b.cures for b in books),
+            "batches_executed": self.execution.batches,
+            "orders_executed": self.execution.fills,
+            "compliance_reviews": self.compliance.reviews,
+            "compliance_rejections": self.compliance.rejections,
+            "traded_notional": float(self.execution.notional),
+            "transaction_costs": float(self.execution.costs),
+            "benchmark_eod_breach_days": sum(b.bench_breach_days for b in books),
+            "runtime_seconds": elapsed,
+            "decision_latency_ms_p50": float(np.percentile(self.decision_latency, 50) * 1e3) if self.decision_latency else 0.0,
+            "decision_latency_ms_p99": float(np.percentile(self.decision_latency, 99) * 1e3) if self.decision_latency else 0.0,
+            "decisions": len(self.decision_latency),
+            "ledger_entries": len(self.ledger.entries) + 1,
+        }

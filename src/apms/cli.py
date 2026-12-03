@@ -1,0 +1,137 @@
+"""Command line interface.
+
+  python -m apms run-all   [--out out] [--seed 42] [--days 504] [--clients F] [--universe F] [--prices F]
+  python -m apms run       --scenario adversarial [...same options]
+  python -m apms generate-data --out data
+  python -m apms verify-ledger out/adversarial/audit_ledger.jsonl
+
+Exit code is 1 if any hard invariant fails (silent breach, unsuitable trade,
+unapproved booking, broken ledger), so CI and `make run` fail closed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+from . import ledger as ledger_mod
+from .clients import clients_to_json, generate_clients
+from .config import SimConfig
+from .market import MarketSimulator, save_prices_csv
+from .scenarios import SCENARIOS
+from .universe import DEFAULT_UNIVERSE, universe_to_json
+
+
+def _cfg(args, scenario: str) -> SimConfig:
+    return replace(SimConfig(), seed=args.seed, n_days=args.days, scenario=scenario)
+
+
+def _run_one(job: tuple) -> dict:
+    from . import runner
+    from .report import write_run
+
+    cfg, out, clients, universe, prices = job
+    res = runner.run(cfg, clients, universe, prices)
+    return write_run(res, Path(out) / cfg.scenario)
+
+
+def _passed(s: dict) -> bool:
+    inv = s["invariants"]
+    return (inv["silent_breach_days"] == 0 and inv["unsuitable_trades"] == 0
+            and inv["unapproved_or_negative_bookings"] == 0 and inv["ledger_chain_valid"])
+
+
+def _print(s: dict) -> None:
+    inv, ops, perf = s["invariants"], s["operations"], s["performance"]
+    c, b = perf["composite"], perf["benchmark"]
+    print(f"[{s['scenario']:>11}] {'PASS' if _passed(s) else 'FAIL'}  "
+          f"silent_breaches={inv['silent_breach_days']} unsuitable_trades={inv['unsuitable_trades']} "
+          f"escalated_days={ops['escalations']} cured={ops['passive_exceptions_cured']} "
+          f"bench_breaches={ops['benchmark_eod_breach_days']} | "
+          f"Sharpe {c['sharpe']:.2f} (bench {b['sharpe']:.2f}) MDD {c['max_drawdown']:.1%} "
+          f"(bench {b['max_drawdown']:.1%}) | {ops['runtime_seconds']:.1f}s")
+
+
+def cmd_run(args, scenarios: list[str]) -> int:
+    from .report import write_html
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    jobs = [(_cfg(args, sc), str(out), args.clients, args.universe, args.prices) for sc in scenarios]
+    if args.workers > 1 and len(jobs) > 1:
+        with ProcessPoolExecutor(max_workers=min(args.workers, len(jobs))) as pool:
+            summaries = list(pool.map(_run_one, jobs))
+    else:
+        summaries = [_run_one(j) for j in jobs]
+    for s in summaries:
+        _print(s)
+    write_html(summaries, out / "report.html")
+    combined = {s["scenario"]: {k: v for k, v in s.items() if not k.startswith("_")} for s in summaries}
+    combined["all_invariants_hold"] = all(_passed(s) for s in summaries)
+    (out / "summary.json").write_text(json.dumps(combined, indent=2))
+    print(f"report: {out / 'report.html'}  summary: {out / 'summary.json'}")
+    return 0 if combined["all_invariants_hold"] else 1
+
+
+def cmd_generate(args) -> int:
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    seeds = np.random.SeedSequence(args.seed).spawn(3)
+    clients = generate_clients(50, np.random.default_rng(seeds[0]))
+    (out / "clients.json").write_text(json.dumps(clients_to_json(clients), indent=2))
+    (out / "universe.json").write_text(json.dumps(universe_to_json(DEFAULT_UNIVERSE), indent=2))
+    path = MarketSimulator(DEFAULT_UNIVERSE).generate(args.days, 252, np.random.default_rng(seeds[2]))
+    save_prices_csv(out / "prices.csv", path, tuple(i.ticker for i in DEFAULT_UNIVERSE))
+    print(f"wrote {out}/clients.json, universe.json, prices.csv")
+    return 0
+
+
+def cmd_verify(args) -> int:
+    ok = ledger_mod.verify(ledger_mod.read(args.path))
+    print("ledger chain valid" if ok else "LEDGER TAMPERED")
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="apms", description="Autonomous Portfolio Management System")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp):
+        sp.add_argument("--out", default="out")
+        sp.add_argument("--seed", type=int, default=42)
+        sp.add_argument("--days", type=int, default=504)
+        sp.add_argument("--clients", help="clients JSON (default: 50 generated from --seed)")
+        sp.add_argument("--universe", help="universe JSON (default: built-in 20 instruments)")
+        sp.add_argument("--prices", help="price CSV (default: simulated from --seed)")
+        sp.add_argument("--workers", type=int, default=4)
+
+    ra = sub.add_parser("run-all", help="run every scenario and write the HTML report")
+    common(ra)
+    r1 = sub.add_parser("run", help="run one scenario")
+    common(r1)
+    r1.add_argument("--scenario", choices=SCENARIOS, default="adversarial")
+    g = sub.add_parser("generate-data", help="write sample clients/universe/prices")
+    g.add_argument("--out", default="data")
+    g.add_argument("--seed", type=int, default=42)
+    g.add_argument("--days", type=int, default=504)
+    v = sub.add_parser("verify-ledger", help="verify an audit ledger's hash chain")
+    v.add_argument("path")
+
+    args = p.parse_args(argv)
+    if args.cmd == "run-all":
+        return cmd_run(args, list(SCENARIOS))
+    if args.cmd == "run":
+        return cmd_run(args, [args.scenario])
+    if args.cmd == "generate-data":
+        return cmd_generate(args)
+    return cmd_verify(args)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

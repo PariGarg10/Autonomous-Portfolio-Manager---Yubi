@@ -1,0 +1,24 @@
+"""Run configuration. Every field can be overridden from the CLI."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+
+@dataclass(frozen=True)
+class SimConfig:
+    seed: int = 42
+    n_clients: int = 50
+    n_days: int = 504  # two years of trading days
+    burn_in_days: int = 252  # price history visible to agents before day 0
+    rebalance_interval: int = 21  # scheduled review cadence (staggered across clients)
+    drift_threshold: float = 0.05  # max |w - target| before an unscheduled rebalance
+    risk_free_rate: float = 0.035
+    compliance_buffer: float = 0.02  # targets sit this far inside every weight limit
+    cash_buffer: float = 0.005
+    turnover_penalty: float = 2.0
+    escalation_sla_days: int = 5  # simulated human review desk amends an infeasible mandate after this
+    scenario: str = "adversarial"
+
+    def to_dict(self) -> dict:
+        return asdict(self)

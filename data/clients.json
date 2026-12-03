@@ -1,0 +1,1845 @@
+[
+  {
+    "client_id": "C001",
+    "name": "Client 001 (moderately_conservative)",
+    "initial_capital": 762600.37,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C001",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C002",
+    "name": "Client 002 (moderately_conservative)",
+    "initial_capital": 859478.85,
+    "monthly_withdrawal": 0.002,
+    "mandate": {
+      "client_id": "C002",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": [
+        "fossil_fuels"
+      ]
+    }
+  },
+  {
+    "client_id": "C003",
+    "name": "Client 003 (moderately_conservative)",
+    "initial_capital": 1077269.12,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C003",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C004",
+    "name": "Client 004 (growth)",
+    "initial_capital": 1742785.83,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C004",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.1,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C005",
+    "name": "Client 005 (balanced)",
+    "initial_capital": 262870.1,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C005",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C006",
+    "name": "Client 006 (moderately_conservative)",
+    "initial_capital": 287446.03,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C006",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C007",
+    "name": "Client 007 (conservative)",
+    "initial_capital": 179379.99,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C007",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": [
+        "digital_assets",
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C008",
+    "name": "Client 008 (aggressive)",
+    "initial_capital": 3540314.28,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C008",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": [
+        "defense",
+        "digital_assets"
+      ]
+    }
+  },
+  {
+    "client_id": "C009",
+    "name": "Client 009 (growth)",
+    "initial_capital": 2601876.23,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C009",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C010",
+    "name": "Client 010 (conservative)",
+    "initial_capital": 474043.02,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C010",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C011",
+    "name": "Client 011 (aggressive)",
+    "initial_capital": 1634589.61,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C011",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C012",
+    "name": "Client 012 (balanced)",
+    "initial_capital": 494188.76,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C012",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C013",
+    "name": "Client 013 (conservative)",
+    "initial_capital": 1004482.21,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C013",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": [
+        "fossil_fuels"
+      ]
+    }
+  },
+  {
+    "client_id": "C014",
+    "name": "Client 014 (aggressive)",
+    "initial_capital": 220192.94,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C014",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": [
+        "defense",
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C015",
+    "name": "Client 015 (balanced)",
+    "initial_capital": 187728.85,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C015",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C016",
+    "name": "Client 016 (conservative)",
+    "initial_capital": 536179.21,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C016",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": [
+        "defense",
+        "digital_assets",
+        "fossil_fuels"
+      ]
+    }
+  },
+  {
+    "client_id": "C017",
+    "name": "Client 017 (growth)",
+    "initial_capital": 632097.47,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C017",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C018",
+    "name": "Client 018 (balanced)",
+    "initial_capital": 453634.78,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C018",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C019",
+    "name": "Client 019 (moderately_conservative)",
+    "initial_capital": 418250.81,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C019",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C020",
+    "name": "Client 020 (moderately_conservative)",
+    "initial_capital": 457510.58,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C020",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C021",
+    "name": "Client 021 (moderately_conservative)",
+    "initial_capital": 1538740.18,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C021",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": [
+        "defense",
+        "fossil_fuels",
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C022",
+    "name": "Client 022 (aggressive)",
+    "initial_capital": 407831.27,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C022",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C023",
+    "name": "Client 023 (growth)",
+    "initial_capital": 2129438.28,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C023",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C024",
+    "name": "Client 024 (growth)",
+    "initial_capital": 3004868.9,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C024",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": [
+        "defense",
+        "digital_assets",
+        "fossil_fuels"
+      ]
+    }
+  },
+  {
+    "client_id": "C025",
+    "name": "Client 025 (moderately_conservative)",
+    "initial_capital": 303544.47,
+    "monthly_withdrawal": 0.002,
+    "mandate": {
+      "client_id": "C025",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C026",
+    "name": "Client 026 (growth)",
+    "initial_capital": 904327.29,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C026",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C027",
+    "name": "Client 027 (aggressive)",
+    "initial_capital": 3032821.56,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C027",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C028",
+    "name": "Client 028 (balanced)",
+    "initial_capital": 1240965.37,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C028",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": [
+        "defense",
+        "fossil_fuels",
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C029",
+    "name": "Client 029 (growth)",
+    "initial_capital": 939808.49,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C029",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C030",
+    "name": "Client 030 (balanced)",
+    "initial_capital": 580271.92,
+    "monthly_withdrawal": 0.002,
+    "mandate": {
+      "client_id": "C030",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C031",
+    "name": "Client 031 (aggressive)",
+    "initial_capital": 864357.54,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C031",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C032",
+    "name": "Client 032 (conservative)",
+    "initial_capital": 1570822.07,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C032",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": [
+        "digital_assets"
+      ]
+    }
+  },
+  {
+    "client_id": "C033",
+    "name": "Client 033 (conservative)",
+    "initial_capital": 1651001.34,
+    "monthly_withdrawal": 0.002,
+    "mandate": {
+      "client_id": "C033",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C034",
+    "name": "Client 034 (aggressive)",
+    "initial_capital": 1056898.92,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C034",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C035",
+    "name": "Client 035 (balanced)",
+    "initial_capital": 437942.15,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C035",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.12,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C036",
+    "name": "Client 036 (growth)",
+    "initial_capital": 512943.48,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C036",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C037",
+    "name": "Client 037 (balanced)",
+    "initial_capital": 1236923.56,
+    "monthly_withdrawal": 0.002,
+    "mandate": {
+      "client_id": "C037",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.2,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C038",
+    "name": "Client 038 (conservative)",
+    "initial_capital": 853161.52,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C038",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C039",
+    "name": "Client 039 (moderately_conservative)",
+    "initial_capital": 905793.21,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C039",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C040",
+    "name": "Client 040 (aggressive)",
+    "initial_capital": 233205.43,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C040",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": [
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C041",
+    "name": "Client 041 (conservative)",
+    "initial_capital": 1131405.18,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C041",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C042",
+    "name": "Client 042 (growth)",
+    "initial_capital": 25000.0,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C042",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.12,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": [
+        "defense",
+        "digital_assets"
+      ]
+    }
+  },
+  {
+    "client_id": "C043",
+    "name": "Client 043 (conservative)",
+    "initial_capital": 960328.37,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C043",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": [
+        "defense",
+        "fossil_fuels",
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C044",
+    "name": "Client 044 (conservative)",
+    "initial_capital": 2139086.14,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C044",
+      "risk_profile": 1,
+      "max_instrument_risk": 2,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.05,
+          0.3
+        ],
+        "fixed_income": [
+          0.5,
+          0.85
+        ],
+        "equity": [
+          0.0,
+          0.25
+        ],
+        "alternative": [
+          0.0,
+          0.1
+        ]
+      },
+      "min_cash": 0.05,
+      "max_risk_score": 1.9,
+      "target_vol": 0.05,
+      "max_drawdown_tolerance": 0.06,
+      "risk_aversion": 12.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C045",
+    "name": "Client 045 (balanced)",
+    "initial_capital": 310199.97,
+    "monthly_withdrawal": 0.004,
+    "mandate": {
+      "client_id": "C045",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.1,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C046",
+    "name": "Client 046 (moderately_conservative)",
+    "initial_capital": 171687.03,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C046",
+      "risk_profile": 2,
+      "max_instrument_risk": 3,
+      "max_single_weight": 0.25,
+      "class_bands": {
+        "cash": [
+          0.03,
+          0.25
+        ],
+        "fixed_income": [
+          0.35,
+          0.7
+        ],
+        "equity": [
+          0.15,
+          0.45
+        ],
+        "alternative": [
+          0.0,
+          0.15
+        ]
+      },
+      "min_cash": 0.03,
+      "max_risk_score": 2.5,
+      "target_vol": 0.08,
+      "max_drawdown_tolerance": 0.1,
+      "risk_aversion": 8.0,
+      "excluded_sectors": [
+        "fossil_fuels",
+        "tobacco"
+      ]
+    }
+  },
+  {
+    "client_id": "C047",
+    "name": "Client 047 (aggressive)",
+    "initial_capital": 1550646.34,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C047",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C048",
+    "name": "Client 048 (aggressive)",
+    "initial_capital": 2480026.65,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C048",
+      "risk_profile": 5,
+      "max_instrument_risk": 5,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.0,
+          0.25
+        ],
+        "equity": [
+          0.55,
+          0.95
+        ],
+        "alternative": [
+          0.0,
+          0.3
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.8,
+      "target_vol": 0.2,
+      "max_drawdown_tolerance": 0.3,
+      "risk_aversion": 2.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C049",
+    "name": "Client 049 (growth)",
+    "initial_capital": 471432.91,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C049",
+      "risk_profile": 4,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.01,
+          0.15
+        ],
+        "fixed_income": [
+          0.05,
+          0.35
+        ],
+        "equity": [
+          0.5,
+          0.85
+        ],
+        "alternative": [
+          0.0,
+          0.25
+        ]
+      },
+      "min_cash": 0.01,
+      "max_risk_score": 3.4,
+      "target_vol": 0.15,
+      "max_drawdown_tolerance": 0.22,
+      "risk_aversion": 3.0,
+      "excluded_sectors": []
+    }
+  },
+  {
+    "client_id": "C050",
+    "name": "Client 050 (balanced)",
+    "initial_capital": 449839.86,
+    "monthly_withdrawal": 0.0,
+    "mandate": {
+      "client_id": "C050",
+      "risk_profile": 3,
+      "max_instrument_risk": 4,
+      "max_single_weight": 0.15,
+      "class_bands": {
+        "cash": [
+          0.02,
+          0.2
+        ],
+        "fixed_income": [
+          0.2,
+          0.55
+        ],
+        "equity": [
+          0.3,
+          0.65
+        ],
+        "alternative": [
+          0.0,
+          0.2
+        ]
+      },
+      "min_cash": 0.02,
+      "max_risk_score": 3.0,
+      "target_vol": 0.11,
+      "max_drawdown_tolerance": 0.15,
+      "risk_aversion": 5.0,
+      "excluded_sectors": []
+    }
+  }
+]

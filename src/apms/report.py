@@ -1,0 +1,179 @@
+"""Writes run artefacts: summary.json, client_metrics.csv, audit_ledger.jsonl, report.html."""
+
+from __future__ import annotations
+
+import csv
+import html
+import json
+from pathlib import Path
+
+import numpy as np
+
+from .ledger import verify
+from .orchestrator import RunResult
+from .runner import aggregate, client_metrics
+
+
+def _num(x):
+    if isinstance(x, (np.floating, np.integer)):
+        return x.item()
+    return x
+
+
+def write_run(res: RunResult, out: Path) -> dict:
+    """Persist one scenario run and return a JSON-safe summary (used by the HTML report)."""
+    out.mkdir(parents=True, exist_ok=True)
+    rows = client_metrics(res)
+    agg = aggregate(res, rows)
+    res.ledger.write(out / "audit_ledger.jsonl")
+    public_rows = [{k: _num(v) for k, v in r.items() if not k.startswith("_")} for r in rows]
+    with open(out / "client_metrics.csv", "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(public_rows[0].keys()))
+        w.writeheader()
+        w.writerows(public_rows)
+    summary = {
+        "scenario": res.scenario.name,
+        "scenario_events": res.scenario.describe(),
+        "config": res.config.to_dict(),
+        "invariants": {
+            "silent_breach_days": res.stats["silent_breach_days"],
+            "eod_breach_days": res.stats["eod_breach_days"],
+            "unsuitable_trades": res.stats["unsuitable_trades"],
+            "unapproved_or_negative_bookings": res.stats["unapproved_or_negative_bookings"],
+            "ledger_chain_valid": verify(res.ledger.entries),
+            "ledger_head": res.ledger.head,
+        },
+        "operations": {k: _num(v) for k, v in res.stats.items()},
+        "performance": {k: _num(v) if not isinstance(v, dict) else {a: _num(b) for a, b in v.items()}
+                        for k, v in agg.items() if not k.startswith("_")},
+        "rejected_clients": res.rejected_clients,
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=_num))
+    summary["_index"] = [float(x) for x in agg["_index"]]
+    summary["_bench_index"] = [float(x) for x in agg["_bench_index"]]
+    summary["_regimes"] = [int(x) for x in res.regimes]
+    summary["_rows"] = public_rows
+    return summary
+
+
+# ------------------------------------------------------------------- HTML
+
+def _line_chart(series: dict[str, list[float]], regimes: list[int], w: int = 760, h: int = 240) -> str:
+    colors = {"Agent system": "#2563eb", "Static model portfolio": "#9ca3af"}
+    allv = np.concatenate([np.asarray(v) for v in series.values()])
+    lo, hi = float(allv.min()), float(allv.max())
+    pad = (hi - lo) * 0.08 or 0.01
+    lo, hi = lo - pad, hi + pad
+    n = max(len(v) for v in series.values())
+    ml, mb, mt = 48, 24, 10
+
+    def xy(i, v):
+        return ml + (w - ml - 10) * i / max(n - 1, 1), mt + (h - mt - mb) * (1 - (v - lo) / (hi - lo))
+
+    parts = [f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="Composite growth of 1">']
+    # stress shading
+    i = 0
+    while i < len(regimes):
+        if regimes[i] == 1:
+            j = i
+            while j < len(regimes) and regimes[j] == 1:
+                j += 1
+            x0, _ = xy(i, lo)
+            x1, _ = xy(j - 1, lo)
+            parts.append(f'<rect x="{x0:.1f}" y="{mt}" width="{max(x1 - x0, 1):.1f}" '
+                         f'height="{h - mt - mb}" fill="#fde2e2"><title>stress regime</title></rect>')
+            i = j
+        else:
+            i += 1
+    for k in range(5):
+        v = lo + (hi - lo) * k / 4
+        _, y = xy(0, v)
+        parts.append(f'<line x1="{ml}" x2="{w - 10}" y1="{y:.1f}" y2="{y:.1f}" stroke="#eef0f3"/>'
+                     f'<text x="{ml - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="11" fill="#6b7280">{v:.2f}</text>')
+    for name, vals in series.items():
+        pts = " ".join(f"{a:.1f},{b:.1f}" for a, b in (xy(i, v) for i, v in enumerate(vals)))
+        parts.append(f'<polyline fill="none" stroke="{colors.get(name, "#111")}" stroke-width="2" points="{pts}"/>')
+    parts.append(f'<text x="{ml}" y="{h - 6}" font-size="11" fill="#6b7280">day 0</text>'
+                 f'<text x="{w - 10}" y="{h - 6}" font-size="11" fill="#6b7280" text-anchor="end">day {n}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _pct(x: float) -> str:
+    return f"{x * 100:.1f}%"
+
+
+def write_html(summaries: list[dict], path: Path) -> None:
+    sections = []
+    for s in summaries:
+        inv, ops, perf = s["invariants"], s["operations"], s["performance"]
+        comp, bench = perf["composite"], perf["benchmark"]
+        ok = inv["silent_breach_days"] == 0 and inv["unsuitable_trades"] == 0 and inv["ledger_chain_valid"]
+        tiles = [
+            ("Silent breach-days", inv["silent_breach_days"], ok),
+            ("Unsuitable trades", inv["unsuitable_trades"], inv["unsuitable_trades"] == 0),
+            ("Escalated (infeasible) days", ops["escalations"], None),
+            ("Exceptions auto-cured", ops["passive_exceptions_cured"], None),
+            ("Benchmark breach-days", ops["benchmark_eod_breach_days"], None),
+            ("Composite Sharpe", f'{comp["sharpe"]:.2f} vs {bench["sharpe"]:.2f}', None),
+            ("Composite max DD", f'{_pct(comp["max_drawdown"])} vs {_pct(bench["max_drawdown"])}', None),
+            ("Runtime", f'{ops["runtime_seconds"]:.1f}s', None),
+        ]
+        tile_html = "".join(
+            f'<div class="tile {"good" if g is True else "bad" if g is False else ""}">'
+            f'<div class="v">{html.escape(str(v))}</div><div class="l">{html.escape(lbl)}</div></div>'
+            for lbl, v, g in tiles)
+        chart = _line_chart({"Agent system": s["_index"], "Static model portfolio": s["_bench_index"]},
+                            s["_regimes"])
+        rows = sorted(s["_rows"], key=lambda r: r["client_id"])
+        trs = "".join(
+            f'<tr><td>{r["client_id"]}</td><td>{r["initial_profile"]}→{r["final_profile"]}</td>'
+            f'<td>{html.escape(r["excluded_sectors"] or "–")}</td><td>{r["final_nav"]:,.0f}</td>'
+            f'<td>{_pct(r["cagr"])}</td><td>{_pct(r["volatility"])} / {_pct(r["target_vol"])}</td>'
+            f'<td>{r["sharpe"]:.2f}</td><td>{_pct(r["max_drawdown"])}</td><td>{r["bench_sharpe"]:.2f}</td>'
+            f'<td>{r["rebalances"]}</td><td>{r["cures"]}</td><td>{r["escalations"]}</td>'
+            f'<td class="{"bad" if r["breach_days"] else ""}">{r["breach_days"]}</td>'
+            f'<td>{r["bench_breach_days"]}</td></tr>'
+            for r in rows)
+        events = ", ".join(f"{k}: {v}" for k, v in s["scenario_events"].items())
+        sections.append(f"""
+<section>
+  <h2>Scenario: {html.escape(s["scenario"])} <span class="badge {"ok" if ok else "fail"}">{"INVARIANTS HOLD" if ok else "INVARIANT FAILURE"}</span></h2>
+  <p class="muted">Events: {html.escape(events)} · seed {s["config"]["seed"]} · {s["config"]["n_days"]} trading days ·
+  ledger head <code>{inv["ledger_head"][:16]}…</code> (chain valid: {inv["ledger_chain_valid"]})</p>
+  <div class="tiles">{tile_html}</div>
+  <h3>Composite growth of 1 (equal-weight across clients, flows removed)</h3>
+  <div class="legend"><span class="sw" style="background:#2563eb"></span>Agent system
+  <span class="sw" style="background:#9ca3af"></span>Static model portfolio
+  <span class="sw" style="background:#fde2e2"></span>Stress regime</div>
+  {chart}
+  <details><summary>Per-client results ({len(rows)} clients)</summary>
+  <table><thead><tr><th>Client</th><th>Profile</th><th>Exclusions</th><th>Final NAV</th><th>CAGR</th>
+  <th>Vol / target</th><th>Sharpe</th><th>Max DD</th><th>Bench Sharpe</th><th>Rebal.</th><th>Cures</th>
+  <th>Escal.</th><th>Breach days</th><th>Bench breach days</th></tr></thead><tbody>{trs}</tbody></table>
+  </details>
+</section>""")
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Autonomous Portfolio Management: Run Report</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{{font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:#111827;max-width:1100px;margin:24px auto;padding:0 16px}}
+h1{{font-size:22px;margin-bottom:4px}} h2{{font-size:18px;margin-top:36px;border-top:1px solid #e5e7eb;padding-top:20px}}
+h3{{font-size:14px;color:#374151}} .muted{{color:#6b7280}} code{{font-size:12px}}
+.tiles{{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}}
+.tile{{border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px}} .tile .v{{font-size:20px;font-weight:600}}
+.tile .l{{color:#6b7280;font-size:12px}} .tile.good{{border-color:#86efac;background:#f0fdf4}} .tile.bad{{border-color:#fca5a5;background:#fef2f2}}
+.badge{{font-size:11px;padding:2px 8px;border-radius:99px;vertical-align:middle}} .badge.ok{{background:#dcfce7;color:#166534}} .badge.fail{{background:#fee2e2;color:#991b1b}}
+.legend{{font-size:12px;color:#374151}} .sw{{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:-2px}}
+svg{{width:100%;height:auto}} table{{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}}
+th,td{{border-bottom:1px solid #f1f5f9;padding:4px 6px;text-align:right}} th:first-child,td:first-child,td:nth-child(3){{text-align:left}}
+td.bad{{color:#b91c1c;font-weight:600}} summary{{cursor:pointer;margin-top:12px}}
+</style></head><body>
+<h1>Autonomous Portfolio Management System: Run Report</h1>
+<p class="muted">Multi-agent system (Research, Risk, Portfolio Manager, Compliance, Execution) managing 50 client
+mandates over a two-year simulated horizon. "Silent breach-days" counts end-of-day mandate violations that were not
+escalated as infeasible; it must be zero. The static model portfolio is the benchmark: fixed policy weights,
+rebalanced quarterly, no agent stack.</p>
+{"".join(sections)}
+</body></html>"""
+    path.write_text(doc)
