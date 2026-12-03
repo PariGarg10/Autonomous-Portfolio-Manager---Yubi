@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -45,7 +45,8 @@ class DoubleTradeError(UnauthorisedTradeError):
 class Account:
     client_id: str
     units: np.ndarray
-    cash: float
+    cash: float  # trade-date balance (includes cash still to settle)
+    pending: dict[int, float] = field(default_factory=dict)  # settlement day -> net cash to settle
 
 
 @dataclass
@@ -70,12 +71,20 @@ class ExecutionAgent:
         with self._guard:
             return self._locks.setdefault(client_id, threading.Lock())
 
+    def credit(self, account: Account, amount: float) -> None:
+        """A client deposit arriving. Not a trade: the money is the client's and is available
+        at once. Any approval issued before it becomes stale (the account state changed)."""
+        if not amount > 0:
+            raise ValueError("a deposit must be positive")
+        with self._lock_for(account.client_id):
+            account.cash += amount
+
     def execute(self, batch: ApprovedBatch, account: Account) -> TransitionResult:
         # Stateless checks first: who, what, and whether compliance really signed it.
         if batch.client_id != account.client_id:
             raise UnauthorisedTradeError("batch approved for a different account")
         digest = batch_digest(batch.client_id, batch.day, batch.orders, batch.cash_flow, batch.prices,
-                              batch.base_state)
+                              batch.base_state, batch.impact)
         if digest != batch.digest:
             raise UnauthorisedTradeError("batch contents changed after approval")
         expected_sig = hmac.new(self._key, digest.encode(), hashlib.sha256).hexdigest()
@@ -90,14 +99,21 @@ class ExecutionAgent:
                 return last.result  # retry of the batch just booked: no-op
             if last is not None and batch.day <= last.day:
                 raise DoubleTradeError(f"{account.client_id} already traded on day {last.day}")
-            if state_hash(account.units, account.cash) != batch.base_state:
+            settle = batch.base_state.endswith(":settle")
+            now = state_hash(account.units, account.cash, account.pending if settle else None)
+            if now + (":settle" if settle else "") != batch.base_state:
                 raise StaleApprovalError("account changed after the batch was approved")
-            result = apply_batch(account.units, account.cash, batch.prices, batch.orders,
-                                 batch.cash_flow, self.ref.cost)
-            if not (np.array_equal(result.units, batch.expected.units) and result.cash == batch.expected.cash):
+            result = apply_batch(account.units, account.cash, batch.prices, batch.orders, batch.cash_flow,
+                                 self.ref.cost, impact=batch.impact,
+                                 pending=account.pending if settle else None, day=batch.day,
+                                 lags=self.ref.settle_days if settle else None)
+            if not (np.array_equal(result.units, batch.expected.units) and result.cash == batch.expected.cash
+                    and result.pending == batch.expected.pending):
                 raise UnauthorisedTradeError("booked state differs from approved state")
             account.units = result.units
             account.cash = result.cash
+            if settle:
+                account.pending = result.pending
             self._last[account.client_id] = _Last(digest, batch.day, result)
         with self._guard:
             self.batches += 1

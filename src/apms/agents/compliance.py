@@ -13,13 +13,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 from ..domain import CASH_RISK_RATING, INVESTABLE_CLASSES, AssetClass, Mandate, Order, Side, Violation
-from ..transition import TransitionResult, apply_batch, batch_digest, state_hash
+from ..transition import TransitionResult, apply_batch, batch_digest, settlement_low_point, state_hash
 from ..universe import ReferenceData
 
 WEIGHT_EPS = 1e-9
@@ -36,6 +36,7 @@ class ApprovedBatch:
     signature: str
     expected: TransitionResult
     base_state: str = ""  # state_hash of the account compliance checked the batch against
+    impact: np.ndarray | None = None  # market-impact coefficients the costs were computed with
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,8 @@ def portfolio_weights(units: np.ndarray, cash: float, prices: np.ndarray) -> tup
 
 
 def check_state(
-    units: np.ndarray, cash: float, prices: np.ndarray, mandate: Mandate, ref: ReferenceData
+    units: np.ndarray, cash: float, prices: np.ndarray, mandate: Mandate, ref: ReferenceData,
+    pending: Mapping[int, float] | None = None,
 ) -> list[Violation]:
     v: list[Violation] = []
     if np.any(~np.isfinite(units)) or not np.isfinite(cash):
@@ -63,6 +65,10 @@ def check_state(
         v.append(Violation("SHORT_POSITION", f"negative units in {bad}"))
     if cash < 0:
         v.append(Violation("NEGATIVE_CASH", f"cash={cash:.2f} (no leverage permitted)"))
+    if pending:
+        low = settlement_low_point(cash, pending)
+        if low < -1e-6:
+            v.append(Violation("SETTLEMENT_OVERDRAFT", f"settled cash would fall to {low:.2f}"))
     w, c, nav = portfolio_weights(units, cash, prices)
     if nav <= 0:
         if np.any(units > 0) or cash != 0:
@@ -128,11 +134,12 @@ def improves(before: tuple[float, float], after: tuple[float, float], eps: float
     return after[0] <= before[0] + eps and after[1] < before[1] - eps
 
 
-HARD_STATE_RULES = {"SHORT_POSITION", "NEGATIVE_CASH", "INSOLVENT", "INVALID_STATE"}
+HARD_STATE_RULES = {"SHORT_POSITION", "NEGATIVE_CASH", "INSOLVENT", "INVALID_STATE", "SETTLEMENT_OVERDRAFT"}
 
 
 def check_orders(
-    orders: Sequence[Order], units: np.ndarray, mandate: Mandate, ref: ReferenceData
+    orders: Sequence[Order], units: np.ndarray, mandate: Mandate, ref: ReferenceData,
+    prices: np.ndarray | None = None, capacity: np.ndarray | None = None,
 ) -> list[Violation]:
     v: list[Violation] = []
     eligible = ref.eligible(mandate)
@@ -150,6 +157,12 @@ def check_orders(
             v.append(Violation("UNSUITABLE_TRADE", f"BUY {name} not eligible for {mandate.client_id}"))
         if o.side is Side.SELL and o.units > units[o.instrument]:
             v.append(Violation("OVERSELL", f"SELL {name} {o.units} > held {units[o.instrument]}"))
+        if capacity is not None and prices is not None:
+            notional = o.units * prices[o.instrument]
+            if notional > capacity[o.instrument] * (1 + 1e-9) + 1e-6:
+                v.append(Violation("PARTICIPATION_LIMIT",
+                                   f"{o.side.value} {name} {notional:,.0f} > today's allowance "
+                                   f"{capacity[o.instrument]:,.0f}"))
     for idx, s in sides.items():
         if len(s) > 1:
             v.append(Violation("WASH_TRADE", f"buy and sell {ref.tickers[idx]} in one batch"))
@@ -187,6 +200,10 @@ class ComplianceAgent:
         orders: Sequence[Order],
         cash_flow: float,
         remediation: bool = False,
+        *,
+        impact: np.ndarray | None = None,
+        capacity: np.ndarray | None = None,
+        pending: Mapping[int, float] | None = None,
     ) -> Review:
         """Approve iff every trade rule passes and the post-trade state is compliant.
 
@@ -195,17 +212,26 @@ class ComplianceAgent:
         every trade rule still passes, no hard state rule (short, negative cash)
         is broken, and the breach is strictly smaller after the trade than before.
         Trade-level suitability is never relaxed.
+
+        With execution realism on: ``impact`` prices market impact into the
+        simulated costs, ``capacity`` (USD per instrument) is today's participation
+        allowance for this account, and ``pending`` is its unsettled cash; the
+        post-trade settlement schedule must never overdraw the account.
         """
         with self._counter_lock:
             self.reviews += 1
         orders = tuple(orders)
-        violations = check_orders(orders, units, mandate, self.ref)
+        violations = check_orders(orders, units, mandate, self.ref, prices, capacity)
+        settle = pending is not None
         if not violations:
-            result = apply_batch(units, cash, prices, orders, cash_flow, self.ref.cost)
-            violations = check_state(result.units, result.cash, prices, mandate, self.ref)
+            result = apply_batch(units, cash, prices, orders, cash_flow, self.ref.cost, impact=impact,
+                                 pending=pending, day=day, lags=self.ref.settle_days if settle else None)
+            violations = check_state(result.units, result.cash, prices, mandate, self.ref,
+                                     result.pending if settle else None)
             if remediation and violations:
                 hard = [v for v in violations if v.rule in HARD_STATE_RULES]
                 before = breach_magnitude(units, cash, prices, mandate, self.ref)
+                # (settlement and participation are hard rules: never relaxed for remediation)
                 after = breach_magnitude(result.units, result.cash, prices, mandate, self.ref)
                 if hard:
                     violations = hard
@@ -220,8 +246,8 @@ class ComplianceAgent:
             with self._counter_lock:
                 self.rejections += 1
             return Review(None, tuple(violations))
-        base = state_hash(units, cash)
-        digest = batch_digest(client_id, day, orders, cash_flow, prices, base)
+        base = state_hash(units, cash, pending) + (":settle" if settle else "")
+        digest = batch_digest(client_id, day, orders, cash_flow, prices, base, impact)
         batch = ApprovedBatch(client_id, day, orders, float(cash_flow), prices.copy(), digest,
-                              self.sign(digest), result, base)
+                              self.sign(digest), result, base, None if impact is None else impact.copy())
         return Review(batch, ())

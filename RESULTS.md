@@ -12,11 +12,13 @@ reproduces them exactly (except wall-clock times).
 | `make bench` (seeds 1000–1009 × 4 scenarios) | 40 | 0 | 0 | not checked |
 | `make ablation` (seeds 2000–2009 × 2 scenarios × 4 variants) | 80 | 0 | 0 | not checked |
 | `make scale` (50 and 500 clients, single and sharded) | 4 | 0 | 0 | not checked |
+| `python -m apms.capacity` (frictionless, 1×, 10×, 100×, 1000× firm size) | 5 | 0 | 0 | not checked |
+| `make real` (2 real windows × 2 event sets) | 4 | 0 | 0 | valid |
 
 In the `random` scenario some events leave a mandate with no compliant portfolio at all. Those days
-are escalated the same day (135 escalated client-days on seed 42), remediated, and after the 5-day SLA
+are escalated the same day (146 escalated client-days on seed 42, of which 11 were liquidity escalations, see §9), remediated, and after the 5-day SLA
 the review desk amends the mandate (27 amendments). The rules-based benchmark hits the same wall
-(108 escalated client-days), which shows the infeasibility comes from the events, not from the agents.
+(119 escalated client-days), which shows the infeasibility comes from the events, not from the agents.
 
 ## 2. Seed 42 (`make run`, `out/report.html`)
 
@@ -26,10 +28,10 @@ realised volatility, so the comparison is at equal risk.
 
 | scenario | agents CAGR / max DD / vol / Sharpe | rules-based | rules-based, risk-matched | clients with lower DD than risk-matched |
 |---|---|---|---|---|
-| baseline | 16.7% / 5.9% / 8.1% / 1.52 | 16.1% / 6.9% / 8.5% / 1.39 | 15.3% / 6.4% / 7.9% / 1.40 | 20 / 50 |
-| crash | 13.7% / 8.4% / 8.8% / 1.11 | 13.4% / 13.3% / 12.5% / 0.79 | 10.7% / 9.4% / 8.8% / 0.80 | 44 / 50 |
-| adversarial | 15.1% / 8.3% / 8.6% / 1.28 | 12.8% / 12.7% / 11.8% / 0.78 | 10.5% / 9.3% / 8.6% / 0.80 | 40 / 50 |
-| random | 16.5% / 5.7% / 8.4% / 1.44 | 21.4% / 6.9% / 9.5% / 1.73 | 19.4% / 6.1% / 8.4% / 1.74 | 29 / 50 |
+| baseline | 16.3% / 5.7% / 7.9% / 1.51 | 16.1% / 6.9% / 8.5% / 1.39 | 15.2% / 6.3% / 7.8% / 1.40 | 28 / 50 |
+| crash | 13.6% / 8.4% / 8.7% / 1.10 | 13.4% / 13.3% / 12.6% / 0.78 | 10.7% / 9.4% / 8.8% / 0.80 | 44 / 50 |
+| adversarial | 15.0% / 8.3% / 8.6% / 1.26 | 12.8% / 12.7% / 11.8% / 0.78 | 10.5% / 9.3% / 8.6% / 0.80 | 39 / 50 |
+| random | 16.5% / 5.6% / 8.3% / 1.46 | 21.4% / 6.9% / 9.5% / 1.73 | 19.1% / 6.0% / 8.3% / 1.74 | 27 / 50 |
 
 Clients within 110% of their volatility target: agents 50 / 50 / 50 / 48; rules-based 50 / 30 / 33 / 47.
 
@@ -43,10 +45,10 @@ estimated from EWMA-standardised returns) are recorded before the next day's ret
 
 | scenario | std of z = r / σ̂ (ideal 1) | VaR95 breach rate (5%) | VaR99 breach rate (1%) | VaR99 if normal | Kupiec pass VaR95 / VaR99 |
 |---|---|---|---|---|---|
-| baseline | 0.989 | 4.2% | 0.94% | 1.16% | 50 / 50 |
-| crash | 1.028 | 3.9% | 1.21% | 1.46% | 33 / 50 |
-| adversarial | 1.041 | 3.8% | 1.23% | 1.51% | 28 / 50 |
-| random | 0.962 | 4.3% | 0.66% | 1.09% | 49 / 50 |
+| baseline | 0.990 | 4.2% | 0.96% | 1.19% | 50 / 50 |
+| crash | 1.028 | 3.9% | 1.21% | 1.46% | 34 / 50 |
+| adversarial | 1.040 | 3.8% | 1.22% | 1.50% | 30 / 50 |
+| random | 0.958 | 4.2% | 0.68% | 1.11% | 45 / 50 |
 
 The fat-tailed VaR fixes the normal model's excess 99% breaches. VaR95 is conservative in stress
 scenarios: breaches fall below 5%, so Kupiec rejects some clients on the safe side.
@@ -57,13 +59,13 @@ Agents vs rules-based, medians over 10 seeds, paired Wilcoxon signed-rank p-valu
 
 | scenario | max DD | volatility | CAGR | Sharpe |
 |---|---|---|---|---|
-| baseline | 11.3% vs 13.1% (p=.004) | 8.0% vs 11.8% (p=.002) | 0.8% vs 0.6% (p=.92) | p=.49 |
-| crash | 13.8% vs 22.3% (p=.002) | 8.4% vs 13.7% (p=.002) | −1.5% vs −5.2% (p=.04) | p=.77 |
-| adversarial | 13.3% vs 20.9% (p=.002) | 8.3% vs 12.6% (p=.002) | −1.6% vs −4.5% (p=.02) | p=.28 |
-| random | 12.9% vs 20.1% (p=.002) | 8.7% vs 13.5% (p=.002) | 1.5% vs −2.0% (p=.11) | p=.85 |
+| baseline | 11.2% vs 13.1% (p=.002) | 8.0% vs 11.9% (p=.002) | 0.8% vs 0.6% (p=.92) | p=.49 |
+| crash | 13.7% vs 22.3% (p=.002) | 8.4% vs 13.7% (p=.002) | −1.6% vs −5.2% (p=.03) | p=.85 |
+| adversarial | 13.4% vs 20.9% (p=.002) | 8.3% vs 12.6% (p=.002) | −1.6% vs −4.5% (p=.02) | p=.23 |
+| random | 13.0% vs 20.1% (p=.002) | 8.6% vs 13.5% (p=.002) | 1.6% vs −2.0% (p=.13) | p=.85 |
 
-Drawdown is lower in 39 of 40 runs and volatility in 40 of 40. Several of these seeds draw long bear
-regimes, so absolute returns are low for both. Decision latency: p50 3.3 ms, worst p99 70 ms.
+Drawdown is lower in 40 of 40 runs and volatility in 40 of 40 (with market impact and participation limits on; see §9). Several of these seeds draw long bear
+regimes, so absolute returns are low for both. Decision latency: p50 13 ms, worst p99 264 ms (the liquidity box adds feasibility checks per decision).
 
 ## 5. Ablation (`make ablation`, seeds 2000–2009)
 
@@ -71,11 +73,11 @@ One capability off at a time, same seeds; p-values are paired Wilcoxon against t
 
 | variant | baseline Sharpe / max DD | crash Sharpe / max DD | crash vol |
 |---|---|---|---|
-| full system | 0.38 / 10.3% | −0.17 / 12.1% | 9.0% |
-| no momentum signal | 0.44 / 9.0% (DD p=.04) | −0.15 / 11.8% (n.s.) | 8.8% |
-| no RiskAgent | 0.29 / 10.8% | −0.22 / 13.0% (p=.004) | 10.2% (p=.002) |
-| no vol target | 0.25 (p=.05) / 11.3% (p=.01) | −0.26 (p=.01) / 13.0% (p=.002) | 10.4% (p=.002) |
-| rules-based | 0.45 (p=.01) / 11.7% | −0.37 / 17.4% (p=.002) | 13.2% (p=.002) |
+| full system | 0.38 / 10.1% | −0.18 / 12.1% | 8.9% |
+| no momentum signal | 0.44 / 8.9% (DD p=.02) | −0.16 / 11.9% (n.s.) | 8.9% |
+| no RiskAgent | 0.30 / 10.7% (p=.06) | −0.24 / 12.9% (p=.004) | 10.1% (p=.002) |
+| no vol target | 0.27 (p=.05) / 11.1% (p=.002) | −0.27 (p=.01) / 12.8% (p=.002) | 10.3% (p=.002) |
+| rules-based | 0.45 (p=.01) / 11.8% (p=.01) | −0.37 / 17.4% (p=.002) | 13.2% (p=.002) |
 
 Conclusions:
 
@@ -87,8 +89,11 @@ Conclusions:
 
 | clients | single process | 4 shards | speed-up | client-days / s | decision latency p50 / p99 | sharded = single |
 |---|---|---|---|---|---|---|
-| 50 | 18.2 s | 7.5 s | 2.4× | 3,352 | 3.2 / 48 ms | yes |
-| 500 | 173.7 s | 45.5 s | 3.8× | 5,536 | 3.5 / 49 ms | yes |
+| 50 | 22.1 s | 9.0 s | 2.5× | 2,798 | 12.7 / 140 ms | yes |
+| 500 | 217.4 s | 53.3 s | 4.1× | 4,725 | 17.7 / 188 ms | yes |
+
+With realistic execution on, each decision also checks what the participation allowance lets it reach
+today, so latency is about 4× the frictionless figure (3.5 / 49 ms) and runtime about 25% higher.
 
 Clients are independent given the shared daily forecast, so sharding is exact: every client's final NAV
 is bit-identical to the single-process run.
@@ -109,17 +114,17 @@ Nothing was tuned on this data: the agents use exactly the parameters chosen on 
 
 | window / events | agents CAGR / max DD / vol / Sharpe | rules-based | rules-based, risk-matched | lower DD than rules-based | within vol target: agents / rules |
 |---|---|---|---|---|---|
-| 2020-21 / baseline | 6.8% / 17.8% / 10.6% / 0.65 | 11.3% / 21.3% / 14.0% / 0.82 | 8.9% / 16.6% / 10.7% / 0.83 | 50 / 50 | 50 / 1 |
-| 2020-21 / adversarial | 6.8% / 17.8% / 10.5% / 0.66 | 11.6% / 21.3% / 13.9% / 0.85 | 9.1% / 16.6% / 10.6% / 0.86 | 50 / 50 | 50 / 2 |
-| 2022-23 / baseline | 0.4% / 12.8% / 7.7% / −0.37 | −0.2% / 16.0% / 10.2% / −0.31 | 1.1% / 11.5% / 7.8% / −0.27 | 49 / 50 | 50 / 40 |
-| 2022-23 / adversarial | 2.4% / 12.9% / 8.0% / −0.10 | −0.2% / 15.8% / 10.0% / −0.32 | 0.9% / 12.3% / 8.2% / −0.28 | 49 / 50 | 50 / 40 |
+| 2020-21 / baseline | 6.7% / 17.6% / 10.5% / 0.65 | 11.2% / 21.4% / 14.1% / 0.81 | 8.7% / 16.5% / 10.6% / 0.82 | 50 / 50 | 50 / 1 |
+| 2020-21 / adversarial | 6.6% / 17.6% / 10.3% / 0.66 | 11.5% / 21.4% / 13.9% / 0.84 | 8.9% / 16.4% / 10.5% / 0.85 | 50 / 50 | 50 / 2 |
+| 2022-23 / baseline | 0.3% / 12.9% / 7.6% / −0.38 | −0.1% / 15.9% / 10.2% / −0.31 | 1.1% / 11.4% / 7.8% / −0.27 | 50 / 50 | 50 / 40 |
+| 2022-23 / adversarial | 2.1% / 13.0% / 8.0% / −0.14 | −0.1% / 15.8% / 10.0% / −0.32 | 0.9% / 12.2% / 8.1% / −0.28 | 49 / 50 | 50 / 40 |
 
-All four runs: 0 silent breaches, 0 unsuitable trades, ledger valid.
+All four runs: 0 silent breaches, 0 unsuitable trades, 0 liquidity escalations, ledger valid. Market impact cost $7k–16k per run on these real windows (participation limits never bound at this firm size).
 
 | window | std of z (1 = ideal) | VaR95 breaches (5%) | VaR99 breaches (1%) | VaR99 if normal | Kupiec pass VaR95 / VaR99 |
 |---|---|---|---|---|---|
-| 2020-21 | 1.10–1.11 | 4.7–4.9% | 2.1% | 2.4% | 50 / 10–11 |
-| 2022-23 | 1.06–1.12 | 6.8% | 1.7% | 2.0–2.1% | 34–36 / 39 |
+| 2020-21 | 1.10–1.11 | 4.7–4.8% | 2.1% | 2.4% | 50 / 10–11 |
+| 2022-23 | 1.06–1.11 | 6.8% | 1.7–1.8% | 2.0–2.1% | 33–36 / 39 |
 
 **What real data shows (not all of it flattering):**
 
@@ -133,7 +138,7 @@ All four runs: 0 silent breaches, 0 unsuitable trades, ledger valid.
    - This is the known weakness of volatility targeting: it protects in a crash and lags a fast V-shaped recovery.
    - The risk-matched portfolio holds the same risk level throughout, so it captured the rebound.
 4. **2022-23 is mixed.**
-   - With adversarial events the agents have higher CAGR than risk-matched (2.4% vs 0.9%), because the fixed mix held long bonds through the rate shock.
+   - With adversarial events the agents have higher CAGR than risk-matched (2.1% vs 0.9%), because the fixed mix held long bonds through the rate shock.
    - With baseline events, risk-matched is slightly ahead.
 5. **The risk model is less well calibrated than in simulation.**
    - VaR99 is breached on 1.7–2.1% of days instead of 1%, and predicted risk runs about 10% low.
@@ -186,5 +191,60 @@ Per-client counts above are not independent tests: all 50 clients share one mark
 CPython's global interpreter lock (GIL) lets only one thread run Python code at a time, so threads interleave rather than run simultaneously, and add a little overhead.
 
 - **Threads** are here to prove correctness: desks really do interleave at arbitrary points, and nothing breaks or changes.
-- **Processes** give real CPU parallelism: 3.8× at 500 clients (§6).
+- **Processes** give real CPU parallelism: 4.1× at 500 clients (§6).
 - On free-threaded Python (3.13t and later) the same desk code would run in true parallel. Its own safety does not rely on the GIL (explicit locks, private journals), though NumPy and SciPy would also need to be free-threading safe.
+
+## 9. Realistic trading: impact, participation limits, T+1 (`python -m apms.capacity`)
+
+Every number in sections 1–7 already includes it (it is on by default):
+- Square-root market impact `0.5 · σ · sqrt(Q/ADV)` on top of fees.
+- A 10%-of-daily-volume participation limit, shared pro rata to capital.
+- T+1 settlement, with interest only on settled cash.
+- Instalment payment of withdrawals that can't be funded in a day.
+
+**Seed 42 with the default book ($51m firm).** Impact is a small part of costs, and the invariants are unchanged:
+
+| scenario | total costs | of which impact | liquidity escalation days | withdrawal instalment days | silent breaches / unsuitable / over-limit orders |
+|---|---|---|---|---|---|
+| baseline | $153k | $6.0k | 0 | 0 | 0 / 0 / 0 |
+| crash | $176k | $10.5k | 0 | 0 | 0 / 0 / 0 |
+| adversarial | $198k | $13.3k | 1 | 1 | 0 / 0 / 0 |
+| random | $271k | $24.5k | 11 | 8 | 0 / 0 / 0 |
+
+In adversarial, one client had to sell a sanctioned fund that was too large for one day's allowance: escalated
+the same day with cause `liquidity`, finished the next day, no mandate amendment.
+
+**Capacity: the same strategy as the firm grows** (adversarial, seed 42, 504 days; client capital × scale,
+market volumes unchanged):
+
+| run | firm AUM | cost, bps of traded | impact, bps | impact share | liquidity escalation days | instalment days | flows still queued at end | CAGR / Sharpe / max DD |
+|---|---|---|---|---|---|---|---|---|
+| frictionless | $51m | 6.7 | 0 | 0% | 0 | 0 | 0 | 15.1% / 1.28 / 8.3% |
+| 1× | $51m | 7.2 | 0.5 | 7% | 1 | 1 | 0 | 15.0% / 1.26 / 8.3% |
+| 10× | $509m | 8.1 | 1.3 | 17% | 41 | 56 | 0 | 15.0% / 1.27 / 8.3% |
+| 100× | $5.1bn | 10.6 | 3.2 | 30% | 1,599 | 223 | $12.7m (0.25% of AUM) | 15.4% / 1.22 / 8.6% |
+| 1000× | $51bn | 11.8 | 3.9 | 33% | 18,460 | 570 | $319m (0.6% of AUM) | 12.4% / 1.01 / 8.9% |
+
+What it shows:
+1. **Up to about $500m the strategy is essentially unaffected**: impact adds under 1.5 bps per dollar traded, and every client flow is paid.
+2. **From about $5bn, liquidity binds.**
+   - Funds that are thin relative to what the firm holds can't absorb its rebalancing: infrastructure trades $20m a day, defence $60m, and short Treasuries and munis $300m (conservative clients hold these heavily).
+   - Accounts spend more days in liquidity escalation, withdrawals arrive in instalments, and a redemption queue is still being paid at the end of the run.
+   - At $51bn, 73% of client-days are in liquidity escalation, and Sharpe falls from 1.26 to 1.01.
+3. **Safety does not degrade with size.** At every size: 0 silent breaches, 0 unsuitable trades, 0 orders above the participation limit, and no mandate amended for a liquidity reason.
+4. **Impact per dollar grows about 8× for 1000× the size, not √1000 ≈ 32×.** Orders are clipped to the allowance and spread over days, which is exactly what the limit is for.
+5. The 100× CAGR being slightly above 1× is path noise (a different trade sequence), not a benefit of size.
+
+**Settlement.**
+- With every fund on T+1, sells and buys net on the same date, so the visible effects are smaller:
+  - withdrawals reach the client the next day;
+  - interest is earned only on settled cash;
+  - `SETTLEMENT_OVERDRAFT` never fired in these runs.
+- The overdraft rule is exercised by a test with a T+2 fund (`tests/test_execution_realism.py`): selling it to buy a T+1 fund with the proceeds is refused.
+
+Tests (`tests/test_execution_realism.py`, 13 tests):
+- **Impact:** square-root scaling, and value conserved net of fees plus impact. Tampered impact coefficients are refused by Execution.
+- **Participation limit:** refused even for remediation, and PM orders are clipped to it.
+- **Settlement:** T+1 cash and withdrawals, and the mixed-cycle overdraft refusal.
+- **Liquidity:** a sanction in a market 1000× less liquid is sold over several days, escalated with cause `liquidity`, with no amendment and no silent breach.
+- **Capacity and modes:** impact rises with firm size; frictionless mode still works; withdrawals are fully paid.

@@ -29,6 +29,10 @@ def prepare(cfg: SimConfig, clients_path=None, universe_path=None, prices_path=N
     instruments = load_universe(universe_path) if universe_path else DEFAULT_UNIVERSE
     ref = ReferenceData(instruments)
     clients = load_clients(clients_path) if clients_path else generate_clients(cfg.n_clients, rng_clients)
+    if cfg.aum_scale != 1.0:
+        clients = [replace(c, initial_capital=c.initial_capital * cfg.aum_scale) for c in clients]
+    # Liquidity is shared across the whole firm; a shard must know the firm's total, not its own.
+    cfg = replace(cfg, firm_capital=float(sum(c.initial_capital for c in clients)))
     if prices_path:
         market = load_prices_csv(prices_path, ref.tickers, cfg.n_days if start else None, start=start)
         cfg = replace(cfg, n_days=market.n_days)

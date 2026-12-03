@@ -40,7 +40,9 @@ class Instrument:
     factor_betas: tuple[float, ...]  # exposure to market factors (simulator only)
     idio_vol: float  # annual idiosyncratic vol (simulator only)
     alpha: float = 0.0  # annual drift on top of factor premia (simulator only)
-    cost_bps: float = 5.0  # one-way transaction cost
+    cost_bps: float = 5.0  # one-way transaction cost (spread + commission)
+    adv_usd: float = 5e8  # average daily traded value, USD (liquidity: impact and participation)
+    settle_days: int = 1  # trade settles T + settle_days (US funds and ETFs: T+1 since May 2024)
 
 
 class MandateError(ValueError):

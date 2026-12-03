@@ -26,23 +26,26 @@ def assert_hard_invariants(res):
     assert s["silent_breach_days"] == 0, s
     assert s["unsuitable_trades"] == 0, s
     assert s["unapproved_or_negative_bookings"] == 0, s
+    assert s.get("participation_breaches", 0) == 0, s
     assert verify(res.ledger.entries)
     for b in res.books:
         assert np.all(b.account.units >= 0) and b.account.cash >= 0
         assert len(b.nav_end) == res.config.n_days
     # Every breach-day is an escalated day (no silent breach), and no escalation
     # streak outlives the review-desk SLA (an amendment starts a new episode).
-    esc, amended, traded = {}, {}, set()
+    esc, amended, traded, breach_ok = {}, {}, set(), set()
     for e in res.ledger.entries:
         if e["kind"] == "EXECUTED":  # no account is ever booked twice in a day
             assert (e["client"], e["day"]) not in traded, e
             traded.add((e["client"], e["day"]))
         if e["kind"] == "ESCALATION":
-            esc.setdefault(e["client"], []).append(e["day"])
+            breach_ok.add((e["client"], e["day"]))
+            if e["data"].get("cause", "mandate") == "mandate":  # liquidity cures have no amendment SLA
+                esc.setdefault(e["client"], []).append(e["day"])
         if e["kind"] == "MANDATE_AMENDED":
             amended.setdefault(e["client"], set()).add(e["day"])
         if e["kind"] == "EOD_BREACH":
-            assert e["day"] in esc.get(e["client"], []), e
+            assert (e["client"], e["day"]) in breach_ok, e
     for client, days in esc.items():
         streak = 1
         for a, b in zip(days[:-1], days[1:], strict=True):

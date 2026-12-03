@@ -6,7 +6,7 @@ Market factors (order of ``factor_betas``): EQUITY, RATES (bond-price), CREDIT, 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +17,7 @@ FACTORS = ("equity", "rates", "credit", "commodity")
 
 _FI, _EQ, _ALT = AssetClass.FIXED_INCOME, AssetClass.EQUITY, AssetClass.ALTERNATIVE
 
-DEFAULT_UNIVERSE: tuple[Instrument, ...] = (
+_BASE_UNIVERSE: tuple[Instrument, ...] = (
     Instrument("GOVT_S", "Short Govt Bond Fund", _FI, "government", 1, (0.0, 0.3, 0.0, 0.0), 0.005, 0.0, 2),
     Instrument("MUNI", "Municipal Bond Fund", _FI, "government", 1, (0.0, 0.5, 0.1, 0.0), 0.010, 0.0, 3),
     Instrument("GOVT_L", "Long Govt Bond Fund", _FI, "government", 2, (0.0, 1.3, 0.0, 0.0), 0.010, 0.0, 3),
@@ -39,6 +39,17 @@ DEFAULT_UNIVERSE: tuple[Instrument, ...] = (
     Instrument("INFRA", "Listed Infrastructure", _ALT, "infrastructure", 3, (0.6, 0.3, 0.0, 0.1), 0.080, 0.0, 8),
     Instrument("CRYPTO", "Digital Assets", _ALT, "digital_assets", 5, (1.5, 0.0, 0.0, 0.0), 0.550, 0.05, 50),
 )
+
+# Average daily traded value (USD), of the order of the proxy fund each instrument maps to
+# (data/real/SOURCE.json), e.g. SPY ~ $30bn, HYG ~ $1.5bn, ITA ~ $60m, IGF ~ $20m.
+# It drives market impact and the participation limit; see transition.py.
+_ADV_USD = {
+    "GOVT_S": 3e8, "MUNI": 3e8, "GOVT_L": 2e9, "CORP_IG": 2e9, "CORP_HY": 1.5e9, "EM_DEBT": 4e8,
+    "EQ_US": 3e10, "EQ_DIV": 2e8, "EQ_TECH": 1.5e9, "EQ_HLTH": 1e9, "EQ_FIN": 2e9, "EQ_ENGY": 2e9,
+    "EQ_TOBC": 5e8, "EQ_DEFN": 6e7, "EQ_SMALL": 5e9, "EQ_EM": 2e9, "GOLD": 1.5e9, "REIT": 5e8,
+    "INFRA": 2e7, "CRYPTO": 2e10,
+}
+DEFAULT_UNIVERSE: tuple[Instrument, ...] = tuple(replace(i, adv_usd=_ADV_USD[i.ticker]) for i in _BASE_UNIVERSE)
 
 
 @dataclass
@@ -63,6 +74,10 @@ class ReferenceData:
         self.ratings = np.array([i.risk_rating for i in self.instruments], dtype=float)
         self.restricted = np.zeros(self.n, dtype=bool)
         self.cost = np.array([i.cost_bps for i in self.instruments], dtype=float) / 1e4
+        self.adv = np.array([i.adv_usd for i in self.instruments], dtype=float)
+        self.settle_days = np.array([i.settle_days for i in self.instruments], dtype=int)
+        if np.any(self.adv <= 0) or np.any(self.settle_days < 0):
+            raise ValueError("adv_usd must be > 0 and settle_days >= 0")
         self.sectors = tuple(i.sector for i in self.instruments)
         classes = [i.asset_class for i in self.instruments]
         if AssetClass.CASH in classes:
@@ -109,6 +124,8 @@ def universe_to_json(instruments: tuple[Instrument, ...]) -> list[dict]:
             "idio_vol": i.idio_vol,
             "alpha": i.alpha,
             "cost_bps": i.cost_bps,
+            "adv_usd": i.adv_usd,
+            "settle_days": i.settle_days,
         }
         for i in instruments
     ]
@@ -132,6 +149,8 @@ def load_universe(path: str | Path) -> tuple[Instrument, ...]:
                 idio_vol=float(r.get("idio_vol", 0.1)),
                 alpha=float(r.get("alpha", 0.0)),
                 cost_bps=float(r.get("cost_bps", 5.0)),
+                adv_usd=float(r.get("adv_usd", 5e8)),
+                settle_days=int(r.get("settle_days", 1)),
             )
         )
     return tuple(out)

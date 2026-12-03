@@ -55,9 +55,9 @@ from .config import SimConfig
 from .domain import INVESTABLE_CLASSES, Mandate, Side
 from .ledger import AuditLedger
 from .market import TRADING_DAYS, MarketFeed, MarketPath
-from .optim import build_constraints, solve_closest, solve_feasible, solve_least_violation
+from .optim import build_constraints, solve_closest, solve_feasible, solve_least_violation, with_trade_box
 from .scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
-from .transition import apply_batch, nav
+from .transition import apply_batch, nav, settle_due, settled_cash
 from .universe import ReferenceData
 
 MAX_WITHDRAWAL_FRACTION = 0.95
@@ -80,6 +80,7 @@ class _Day:
     regime_flip: bool
     forecast: Forecast
     var_q: tuple[float, float]
+    impact: np.ndarray | None  # market-impact coefficients today (None = frictionless execution)
 
 
 @dataclass
@@ -104,6 +105,12 @@ class ClientBook:
     unsuitable_trades: int = 0  # found by the independent post-trade audit (must be 0)
     unapproved_bookings: int = 0  # booked state short or overdrawn (must be 0)
     latency: list[float] = field(default_factory=list)  # seconds per rebalance decision
+    capacity: np.ndarray | None = None  # USD this account may trade per instrument per day
+    impact_costs: float = 0.0
+    participation_breaches: int = 0  # independent audit: an order above the allowance (must be 0)
+    liquidity_escalations: int = 0  # breach days where a compliant portfolio exists but is out of reach today
+    unpaid_flow: float = 0.0  # client cash flow not yet paid (instalments), carried to the next day
+    instalment_days: int = 0  # days a withdrawal was paid only in part
     journal: list[tuple] = field(default_factory=list)  # this desk's ledger entries for today
     breach_days: int = 0
     silent_breach_days: int = 0  # breach without a same-day escalation (must be 0)
@@ -126,6 +133,8 @@ class ClientBook:
     rb_breach_days: int = 0
     rb_escalation_days: int = 0
     rb_rebalances: int = 0
+    rb_pending: dict[int, float] = field(default_factory=dict)
+    rb_unpaid: float = 0.0
 
 
 @dataclass
@@ -184,6 +193,12 @@ class Orchestrator:
             # however the book is sharded across processes.
             stagger = zlib.crc32(spec.client_id.encode()) % self.cfg.rebalance_interval
             book = ClientBook(spec, spec.mandate, acct, stagger=stagger)
+            if self.cfg.realistic_execution:
+                # Liquidity is shared pro rata to committed capital, as a fraction of the whole
+                # firm (not of this process's shard), so the firm never trades more than
+                # participation_cap x ADV in any instrument, and sharding changes nothing.
+                firm = self.cfg.firm_capital or sum(c.initial_capital for c in clients)
+                book.capacity = self.cfg.participation_cap * self.ref.adv * spec.initial_capital / firm
             book.bench_units = np.zeros(self.ref.n)
             book.bench_cash = float(spec.initial_capital)
             book.bench_policy, book.bench_policy_cash = self._model_portfolio(spec.mandate)
@@ -289,7 +304,7 @@ class Orchestrator:
                 self._log(t, "REGIME", None, stressed=self.risk.market_stressed)
             fc = self.research.forecast(self.feed.history())
             day = _Day(t, prices, rf_daily, flows_frac, frozenset(changed_clients), ref_changed,
-                       regime_flip, fc, self._var_q(fc))
+                       regime_flip, fc, self._var_q(fc), self._impact_today())
             # Client desks work concurrently: each touches only its own account and journal.
             if pool is None:
                 for b in self.books:
@@ -313,6 +328,14 @@ class Orchestrator:
                          self.ref.tickers, self.market.regimes[self.market.burn_in:])
 
 
+    def _impact_today(self) -> np.ndarray | None:
+        """Square-root impact coefficient Y * sigma_daily / sqrt(ADV), from the last 21 closes."""
+        if not self.cfg.realistic_execution:
+            return None
+        h = self.feed.history()[-22:]
+        sigma = np.std(h[1:] / h[:-1] - 1, axis=0, ddof=1)
+        return self.cfg.impact_y * sigma / np.sqrt(self.ref.adv)
+
     def _desk(self, b: ClientBook, day: _Day) -> None:
         """One client's whole trading day: risk, triggers, rebalance, audit, records."""
         self._tl.journal = b.journal
@@ -326,12 +349,18 @@ class Orchestrator:
         flows_frac, changed_clients, ref_changed, regime_flip = (
             day.flows_frac, day.changed_clients, day.ref_changed, day.regime_flip)
         acct = b.account
-        if acct.cash > 0:
-            acct.cash *= 1 + rf_daily
+        real = self.cfg.realistic_execution
+        if real:  # yesterday's trades settle this morning; only settled cash earns interest
+            acct.pending = settle_due(acct.pending, t)
+            b.rb_pending = settle_due(b.rb_pending, t)
+        s_cash = settled_cash(acct.cash, acct.pending) if real else acct.cash
+        if s_cash > 0:
+            acct.cash += s_cash * rf_daily
         if b.bench_cash > 0:
             b.bench_cash *= 1 + rf_daily
-        if b.rb_cash > 0:
-            b.rb_cash *= 1 + rf_daily
+        s_rb = settled_cash(b.rb_cash, b.rb_pending) if real else b.rb_cash
+        if s_rb > 0:
+            b.rb_cash += s_rb * rf_daily
         nav_now = nav(acct.units, acct.cash, prices)
         prev = b.nav_end[-1] if b.nav_end else b.spec.initial_capital
         risk_flip = self.risk.update_client(b.spec.client_id, nav_now / prev - 1 if prev > 0 else 0.0,
@@ -339,15 +368,26 @@ class Orchestrator:
         frac = flows_frac.get(b.spec.client_id, 0.0)
         if b.spec.monthly_withdrawal and (t + b.stagger) % 21 == 0 and t > 0:
             frac -= b.spec.monthly_withdrawal
-        flow = max(frac * nav_now, -MAX_WITHDRAWAL_FRACTION * nav_now)
+        bench_flow = max(frac * nav_now, -MAX_WITHDRAWAL_FRACTION * nav_now)
+        requested = frac * nav_now + b.unpaid_flow  # today's flow plus any unpaid instalment
+        flow = max(requested, -MAX_WITHDRAWAL_FRACTION * nav_now)
+        pending = acct.pending if real else None
+        deposit = 0.0
+        if real and flow > 0:
+            # A deposit is credited when it arrives; it is never refused or delayed. If it
+            # pushes cash above the mandate's band, that is a passive exception (caused by
+            # the client), cured below as fast as liquidity allows, like a price move.
+            self.execution.credit(acct, flow)
+            self._log(t, "DEPOSIT", b.spec.client_id, amount=round(flow, 2))
+            deposit, requested, flow = flow, 0.0, 0.0
 
-        exceptions = check_state(acct.units, acct.cash, prices, b.mandate, self.ref)
+        exceptions = check_state(acct.units, acct.cash, prices, b.mandate, self.ref, pending)
         reasons = []
         if t == 0:
             reasons.append("initial_funding")
         if (t + b.stagger) % self.cfg.rebalance_interval == 0:
             reasons.append("scheduled")
-        if flow:
+        if flow or deposit:
             reasons.append("cash_flow")
         if exceptions:
             reasons.append("passive_exception")
@@ -361,11 +401,21 @@ class Orchestrator:
             w, _, _ = portfolio_weights(acct.units, acct.cash, prices)
             if np.abs(w - b.target).max() > self.cfg.drift_threshold:
                 reasons.append("drift")
+        applied = 0.0
         if reasons:
             t1 = time.perf_counter()
-            self._rebalance(t, b, prices, flow, exceptions, reasons, fc)
+            applied = self._rebalance(t, b, prices, flow, exceptions, reasons, fc, day.impact)
             b.latency.append(time.perf_counter() - t1)
-        eod = check_state(acct.units, acct.cash, prices, b.mandate, self.ref)
+        b.unpaid_flow = requested - applied
+        if abs(b.unpaid_flow) < 0.01:
+            b.unpaid_flow = 0.0
+        elif applied != requested:
+            b.deferred_flows += 1
+            if requested < 0 and applied < 0:
+                b.instalment_days += 1
+            self._log(t, "CASH_FLOW_DEFERRED", b.spec.client_id, requested=round(requested, 2),
+                      paid=round(applied, 2), carried=round(b.unpaid_flow, 2))
+        eod = check_state(acct.units, acct.cash, prices, b.mandate, self.ref, pending and acct.pending)
         if eod:
             b.breach_days += 1
             if b.escalated_day != t:
@@ -381,10 +431,10 @@ class Orchestrator:
                                / TRADING_DAYS) if nav_eod > 0 else 0.0)
         b.pred_sigma.append(float(np.sqrt(max(w_eod @ cov @ w_eod, 0.0) / TRADING_DAYS))
                             if nav_eod > 0 else 0.0)
-        b.flows.append(flow)
-        self._benchmark_step(t, b, prices, flow)
+        b.flows.append(applied + deposit)
+        self._benchmark_step(t, b, prices, bench_flow, day.impact)
         self._rules_benchmark_step(t, b, prices, frac,
-                                   b.spec.client_id in changed_clients or ref_changed)
+                                   b.spec.client_id in changed_clients or ref_changed, day.impact)
 
     def _log(self, day: int, kind: str, client: str | None = None, **data) -> None:
         """Ledger write. Inside a desk it goes to that desk's journal (committed in order later)."""
@@ -395,90 +445,130 @@ class Orchestrator:
             journal.append((day, kind, client, data))
 
     # -------------------------------------------------------------- rebalance
-    def _rebalance(self, t, b: ClientBook, prices, flow, exceptions, reasons, fc) -> None:
+    def _flow_attempts(self, flow: float) -> tuple[float, ...]:
+        """A withdrawal that cannot be funded today is paid in instalments (realistic mode):
+        the largest of 1, 1/2, 1/4 ... 1/64 of it that can be funded within today's
+        participation limits while the rest of the account stays compliant."""
+        if flow < 0 and self.cfg.realistic_execution:
+            return tuple(flow / 2 ** k for k in range(7))
+        return (flow,)
+
+    def _box(self, units, prices, nav_after: float, cap: np.ndarray | None):
+        """Weights each instrument can reach today within its participation allowance."""
+        if cap is None or nav_after <= 0:
+            return None
+        value = units * prices
+        room = 0.98 * cap  # a little inside the allowance, so rounding never crosses it
+        return np.maximum(value - room, 0.0) / nav_after, (value + room) / nav_after
+
+    def _rebalance(self, t, b: ClientBook, prices, flow, exceptions, reasons, fc, impact) -> float:
+        """Rebalance one account. Returns the client cash flow actually paid today."""
         acct, m = b.account, b.mandate
         cid = b.spec.client_id
+        real = self.cfg.realistic_execution
+        cap = b.capacity if real else None
         w_now, c_now, nav_now = portfolio_weights(acct.units, acct.cash, prices)
         if exceptions and t > 0:
             b.cures += 1
             self._log(t, "PASSIVE_EXCEPTION", cid, violations=[str(v) for v in exceptions])
         vol_cap = self.risk.vol_budget(cid, m) if self.cfg.use_vol_target else None
         min_trade = max(50.0, 5e-4 * max(nav_now, 0.0))
-        for cand in self.pm.candidates(m, fc, w_now, c_now if nav_now > 0 else 1.0, vol_cap):
-            for mt in (min_trade, 0.0):
-                orders = self.pm.orders_for(cand.weights, cand.cash, acct.units, acct.cash, prices, flow, mt)
-                review = self.compliance.review(cid, t, m, acct.units, acct.cash, prices, orders, flow)
-                if review.approved is None:
-                    self._log(t, "REJECTED", cid, method=cand.method,
-                                       violations=[str(v) for v in review.violations])
-                    continue
-                self._book(t, b, review.approved, prices, cand.method, reasons)
-                b.target = cand.weights
-                b.consecutive_escalations = 0
-                return
-        # No candidate passed. Holding is acceptable only if the account is compliant as-is.
+
+        def review(orders, f, remediation=False):
+            return self.compliance.review(cid, t, m, acct.units, acct.cash, prices, orders, f, remediation,
+                                          impact=impact, capacity=cap, pending=acct.pending if real else None)
+
+        for f in self._flow_attempts(flow):
+            box = self._box(acct.units, prices, nav_now + f, cap)
+            for cand in self.pm.candidates(m, fc, w_now, c_now if nav_now > 0 else 1.0, vol_cap, box):
+                for mt in (min_trade, 0.0):
+                    orders = self.pm.orders_for(cand.weights, cand.cash, acct.units, acct.cash, prices, f, mt,
+                                                cap, impact)
+                    r = review(orders, f)
+                    if r.approved is None:
+                        self._log(t, "REJECTED", cid, method=cand.method,
+                                  violations=[str(v) for v in r.violations])
+                        continue
+                    self._book(t, b, r.approved, prices, cand.method, reasons, cap)
+                    b.target = cand.weights
+                    b.consecutive_escalations = 0
+                    return f
+        # No candidate passed. Holding is acceptable only if the account is compliant as-is
+        # (paying what of the flow it can; the rest is carried to tomorrow).
         if not exceptions:
-            review = self.compliance.review(cid, t, m, acct.units, acct.cash, prices, [], flow)
-            if review.approved is not None:
-                self._book(t, b, review.approved, prices, "hold", reasons)
-                b.consecutive_escalations = 0
-                return
-        # No compliant portfolio exists today (e.g. the universe left too few eligible
-        # instruments). Escalate to a human, and meanwhile move toward compliance:
-        # sell what is unsuitable, never buy anything ineligible.
+            for f in self._flow_attempts(flow) + ((0.0,) if flow else ()):
+                r = review([], f)
+                if r.approved is not None:
+                    self._book(t, b, r.approved, prices, "hold", reasons, cap)
+                    b.consecutive_escalations = 0
+                    return f
+        # The account is in breach and no compliant target can be booked today. Two causes:
+        # * mandate: no compliant portfolio exists at all (e.g. too few eligible instruments)
+        #   -> human review; after the SLA the review desk amends the mandate;
+        # * liquidity: a compliant portfolio exists but cannot be reached within today's
+        #   participation allowance -> keep selling down at the allowed pace (a cure period);
+        #   the mandate is fine, so this does not count towards the amendment SLA.
+        cause = "liquidity" if real and self._feasible(m) else "mandate"
         b.escalations += 1
         b.escalated_day = t
-        b.consecutive_escalations += 1
-        if b.consecutive_escalations >= self.cfg.escalation_sla_days:
-            self._review_desk(t, b)  # takes effect from the next trading day
-        self._log(t, "ESCALATION", cid, reasons=reasons,
-                           detail="no compliant portfolio exists for this mandate today; "
-                                  "routed to human review, remediating toward compliance")
-        x = solve_least_violation(m, self.ref)
+        if cause == "mandate":
+            b.consecutive_escalations += 1
+            if b.consecutive_escalations >= self.cfg.escalation_sla_days:
+                self._review_desk(t, b)  # takes effect from the next trading day
+            detail = ("no compliant portfolio exists for this mandate today; "
+                      "routed to human review, remediating toward compliance")
+            x = solve_least_violation(m, self.ref)
+        else:
+            b.liquidity_escalations += 1
+            detail = ("a compliant portfolio exists but is beyond today's participation limit; "
+                      "remediating at the maximum allowed pace")
+            x = solve_closest(build_constraints(m, self.ref, 0.002, 0.001), np.append(w_now, c_now))
+        self._log(t, "ESCALATION", cid, cause=cause, reasons=reasons, detail=detail)
         if x is not None:
-            for f in ((flow, 0.0) if flow else (0.0,)):
-                orders = self.pm.orders_for(x[:-1], float(x[-1]), acct.units, acct.cash, prices, f, 0.0)
-                review = self.compliance.review(cid, t, m, acct.units, acct.cash, prices, orders, f,
-                                                remediation=True)
-                if review.approved is None:
+            for f in self._flow_attempts(flow) + ((0.0,) if flow else ()):
+                orders = self.pm.orders_for(x[:-1], float(x[-1]), acct.units, acct.cash, prices, f, 0.0,
+                                            cap, impact)
+                r = review(orders, f, remediation=True)
+                if r.approved is None:
                     self._log(t, "REJECTED", cid, method="remediation",
-                                       violations=[str(v) for v in review.violations])
+                              violations=[str(v) for v in r.violations])
                 else:
-                    self._book(t, b, review.approved, prices, "remediation", reasons)
+                    self._book(t, b, r.approved, prices, "remediation", reasons, cap)
                     b.target = x[:-1]
-                    if flow and not f:
-                        b.deferred_flows += 1
-                    return
-        if flow:
-            b.deferred_flows += 1
+                    return f
+        return 0.0
 
-    def _book(self, t, b: ClientBook, batch, prices, method, reasons) -> None:
+    def _book(self, t, b: ClientBook, batch, prices, method, reasons, cap=None) -> None:
         res = self.execution.execute(batch, b.account)
         # Independent post-trade audit (does not reuse compliance's code path).
         elig = self.ref.eligible(b.mandate)
         for o in batch.orders:
             if o.side is Side.BUY and not elig[o.instrument]:
                 b.unsuitable_trades += 1
+            if cap is not None and o.units * prices[o.instrument] > cap[o.instrument] * (1 + 1e-9) + 1e-6:
+                b.participation_breaches += 1
         if np.any(b.account.units < 0) or b.account.cash < 0:
             b.unapproved_bookings += 1
         b.rebalances += 1 if batch.orders else 0
         b.methods[method] = b.methods.get(method, 0) + 1
         b.turnover += res.traded_notional / max(nav(b.account.units, b.account.cash, prices), 1e-9)
         b.costs += res.costs
+        b.impact_costs += res.impact_costs
         b.notional += res.traded_notional
         self._log(t, "EXECUTED", b.spec.client_id, method=method, reasons=reasons,
-                           digest=batch.digest, cash_flow=round(batch.cash_flow, 6),
-                           orders=[[self.ref.tickers[o.instrument], o.side.value, round(o.units, 8)]
-                                   for o in batch.orders],
-                           costs=round(res.costs, 6))
+                  digest=batch.digest, cash_flow=round(batch.cash_flow, 6),
+                  orders=[[self.ref.tickers[o.instrument], o.side.value, round(o.units, 8)]
+                          for o in batch.orders],
+                  costs=round(res.costs, 6), impact_costs=round(res.impact_costs, 6))
 
     # -------------------------------------------------------------- benchmark
-    def _benchmark_step(self, t, b: ClientBook, prices, flow) -> None:
+    def _benchmark_step(self, t, b: ClientBook, prices, flow, impact=None) -> None:
+        """Static mix that ignores every rule (including participation limits); pays impact."""
         rebalance = t % 63 == 0 or (b.bench_cash + flow < 0)
         if rebalance:
             orders = self.pm.orders_for(b.bench_policy, b.bench_policy_cash, b.bench_units, b.bench_cash,
-                                        prices, flow, 0.0)
-            res = apply_batch(b.bench_units, b.bench_cash, prices, orders, flow, self.ref.cost)
+                                        prices, flow, 0.0, None, impact)
+            res = apply_batch(b.bench_units, b.bench_cash, prices, orders, flow, self.ref.cost, impact=impact)
             b.bench_units, b.bench_cash = res.units, res.cash
         else:
             b.bench_cash += flow
@@ -486,45 +576,74 @@ class Orchestrator:
             b.bench_breach_days += 1
         b.bench_nav.append(nav(b.bench_units, b.bench_cash, prices))
 
-    def _rules_benchmark_step(self, t, b: ClientBook, prices, frac: float, changed: bool) -> None:
-        """Rules-based model portfolio: same rules and gate as the agents, no intelligence."""
+    def _rules_benchmark_step(self, t, b: ClientBook, prices, frac: float, changed: bool, impact=None) -> None:
+        """Rules-based model portfolio: same rules, gate, costs, liquidity and settlement as the
+        agents; no research, risk or optimiser agent."""
         m = b.mandate
+        real = self.cfg.realistic_execution
+        cap = b.capacity if real else None
+        pending = b.rb_pending if real else None
         nav_now = nav(b.rb_units, b.rb_cash, prices)
-        flow = max(frac * nav_now, -MAX_WITHDRAWAL_FRACTION * nav_now)
-        exceptions = check_state(b.rb_units, b.rb_cash, prices, m, self.ref)
+        requested = frac * nav_now + b.rb_unpaid
+        flow = max(requested, -MAX_WITHDRAWAL_FRACTION * nav_now)
+        deposit = 0.0
+        if real and flow > 0:  # credited on arrival, exactly as for the agents
+            b.rb_cash += flow
+            deposit, requested, flow = flow, 0.0, 0.0
+        exceptions = check_state(b.rb_units, b.rb_cash, prices, m, self.ref, pending)
         applied = 0.0
-        if t % 63 == 0 or flow or exceptions or changed:
+
+        def review(orders, f, remediation=False):
+            return self.rb_compliance.review(b.spec.client_id, t, m, b.rb_units, b.rb_cash, prices, orders, f,
+                                             remediation, impact=impact, capacity=cap, pending=pending)
+
+        def take(r) -> None:
+            b.rb_units, b.rb_cash = r.approved.expected.units, r.approved.expected.cash
+            if real:
+                b.rb_pending = r.approved.expected.pending
+
+        if t % 63 == 0 or flow or deposit or exceptions or changed:
             policy, policy_cash = self._model_portfolio(m)  # current eligibility
             p = np.append(policy, policy_cash)
             booked = False
-            for buf, cbuf in ((self.cfg.compliance_buffer, self.cfg.cash_buffer),
-                              (self.cfg.compliance_buffer / 4, self.cfg.cash_buffer / 2),
-                              (min(0.002, self.cfg.compliance_buffer / 10), 0.001)):
-                x = solve_closest(build_constraints(m, self.ref, buf, cbuf), p)
-                if x is None:
-                    continue
-                orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, flow, 0.0)
-                r = self.rb_compliance.review(b.spec.client_id, t, m, b.rb_units, b.rb_cash, prices,
-                                              orders, flow)
-                if r.approved is not None:
-                    b.rb_units, b.rb_cash = r.approved.expected.units, r.approved.expected.cash
-                    b.rb_rebalances += 1
-                    applied = flow
-                    booked = True
+            for f in self._flow_attempts(flow):
+                box = self._box(b.rb_units, prices, nav_now + f, cap)
+                for buf, cbuf in ((self.cfg.compliance_buffer, self.cfg.cash_buffer),
+                                  (self.cfg.compliance_buffer / 4, self.cfg.cash_buffer / 2),
+                                  (min(0.002, self.cfg.compliance_buffer / 10), 0.001)):
+                    cons = build_constraints(m, self.ref, buf, cbuf)
+                    if box is not None:
+                        cons = with_trade_box(cons, *box)
+                        if cons is None:
+                            continue
+                    x = solve_closest(cons, p)
+                    if x is None:
+                        continue
+                    orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, f, 0.0,
+                                                cap, impact)
+                    r = review(orders, f)
+                    if r.approved is not None:
+                        take(r)
+                        b.rb_rebalances += 1
+                        applied = f
+                        booked = True
+                        break
+                if booked:
                     break
             if not booked and exceptions:
                 b.rb_escalation_days += 1
                 x = solve_least_violation(m, self.ref)
                 if x is not None:
-                    orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, 0.0, 0.0)
-                    r = self.rb_compliance.review(b.spec.client_id, t, m, b.rb_units, b.rb_cash, prices,
-                                                  orders, 0.0, remediation=True)
+                    orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, 0.0, 0.0,
+                                                cap, impact)
+                    r = review(orders, 0.0, remediation=True)
                     if r.approved is not None:
-                        b.rb_units, b.rb_cash = r.approved.expected.units, r.approved.expected.cash
-        if check_state(b.rb_units, b.rb_cash, prices, m, self.ref):
+                        take(r)
+        b.rb_unpaid = 0.0 if abs(requested - applied) < 0.01 else requested - applied
+        if check_state(b.rb_units, b.rb_cash, prices, m, self.ref, b.rb_pending if real else None):
             b.rb_breach_days += 1
         b.rb_nav.append(nav(b.rb_units, b.rb_cash, prices))
-        b.rb_flows.append(applied)
+        b.rb_flows.append(applied + deposit)
 
     # ------------------------------------------------------------------ stats
     def _stats(self, elapsed: float) -> dict:
@@ -548,6 +667,11 @@ class Orchestrator:
             "compliance_reviews": self.compliance.reviews,
             "compliance_rejections": self.compliance.rejections,
             "duplicate_deliveries_suppressed": self.execution.duplicates_suppressed,
+            "participation_breaches": sum(b.participation_breaches for b in books),
+            "liquidity_escalation_days": sum(b.liquidity_escalations for b in books),
+            "withdrawal_instalment_days": sum(b.instalment_days for b in books),
+            "unpaid_client_flows_at_end": float(sum(b.unpaid_flow for b in books)),
+            "impact_costs": float(sum(b.impact_costs for b in books)),
             "traded_notional": float(sum(b.notional for b in books)),
             "transaction_costs": float(sum(b.costs for b in books)),
             "benchmark_eod_breach_days": sum(b.bench_breach_days for b in books),

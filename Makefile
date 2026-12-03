@@ -1,7 +1,7 @@
 IMAGE ?= apms:latest
 PY ?= python3
 
-.PHONY: run real fetch-real test bench ablation scale lint local-install local-run clean
+.PHONY: run real fetch-real test bench ablation scale capacity lint local-install local-run clean
 
 ## One command: build the pinned image, run every scenario, write out/report.html
 run:
@@ -41,6 +41,12 @@ scale:
 	docker build -t $(IMAGE) .
 	mkdir -p out && chmod 777 out
 	docker run --rm -v "$(CURDIR)/out:/app/out" $(IMAGE) python -m apms.scale --out out/scale.json
+
+## Capacity: the same strategy with the firm 1x/10x/100x/1000x bigger (impact, liquidity limits)
+capacity:
+	docker build -t $(IMAGE) .
+	mkdir -p out && chmod 777 out
+	docker run --rm -v "$(CURDIR)/out:/app/out" $(IMAGE) python -m apms.capacity --out out/capacity.json
 
 lint:
 	ruff check src tests

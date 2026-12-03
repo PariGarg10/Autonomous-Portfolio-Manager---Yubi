@@ -72,6 +72,23 @@ def build_constraints(mandate: Mandate, ref: ReferenceData, buffer: float, cash_
     return Constraints(np.array(rows), np.array(rhs), bounds, n)
 
 
+def with_trade_box(cons: Constraints, lo: np.ndarray, hi: np.ndarray) -> Constraints | None:
+    """Intersect instrument bounds with what can be traded today (liquidity box).
+
+    ``lo``/``hi`` are the lowest/highest weight each instrument can reach today given
+    the participation limit. Returns None if some instrument cannot get inside its
+    mandate bounds today (e.g. a downgraded position larger than one day's capacity).
+    """
+    bounds = []
+    for i, (a, b) in enumerate(cons.bounds[:-1]):
+        a2, b2 = max(a, float(lo[i])), min(b, float(hi[i]))
+        if a2 > b2 + 1e-12:
+            return None
+        bounds.append((a2, max(a2, b2)))
+    bounds.append(cons.bounds[-1])
+    return Constraints(cons.a_ub, cons.b_ub, bounds, cons.n)
+
+
 def _eq(n: int) -> dict:
     return {"type": "eq", "fun": lambda x: x.sum() - 1.0, "jac": lambda x: np.ones(n + 1)}
 

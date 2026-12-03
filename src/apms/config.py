@@ -19,6 +19,12 @@ class SimConfig:
     turnover_penalty: float = 2.0
     escalation_sla_days: int = 5  # simulated human review desk amends an infeasible mandate after this
     desk_threads: int = 4  # client desks run concurrently within each day (1 = sequential)
+    # Execution realism (see transition.py). Off = frictionless: fee only, unlimited size, instant cash.
+    realistic_execution: bool = True
+    participation_cap: float = 0.10  # firm may trade at most this fraction of an instrument's ADV per day
+    impact_y: float = 0.5  # square-root impact constant: cost = Y * sigma_daily * sqrt(notional / ADV)
+    aum_scale: float = 1.0  # multiplies every client's capital (capacity study)
+    firm_capital: float = 0.0  # total committed capital of the whole firm (set by the runner; 0 = this book)
     scenario: str = "adversarial"
     # Ablation switches (all on = the full system). Used by `python -m apms.ablation`.
     use_signal: bool = True  # ResearchAgent momentum signal (off = prior-only expected returns)

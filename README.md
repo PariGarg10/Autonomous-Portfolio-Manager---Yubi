@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 89-test suite (unit, property-based, edge-case, concurrency, analytics and end-to-end invariant tests; about 4 minutes; 95% line coverage) with:
+Run the 102-test suite (unit, property-based, edge-case, concurrency, execution-realism, analytics and end-to-end invariant tests; about 5 minutes; 95% line coverage) with:
 
 ```bash
 make test
@@ -138,7 +138,7 @@ Both run on the same prices, events and cash flows as the agent system:
 | **Rules-based model portfolio** (the fair one) | A fixed mix (each asset class at the middle of its band, split equally across eligible instruments), moved to the closest portfolio that obeys every rule, rebalanced quarterly and whenever a rule breaks, every batch through the same compliance gate. | The value added by the Research, Risk and Portfolio Manager agents, since both follow the same rules. |
 | **Static portfolio (ignores rules)** | The same mix chosen once at inception, rebalanced quarterly, never checked. | What happens without a compliance layer: 11,000–20,000 breach-days per run. |
 
-Across 10 unseen seeds per scenario (`make bench`), the agents have significantly lower drawdown and volatility than the rules-based portfolio (lower drawdown in 39 of 40 runs, lower volatility in 40 of 40; Wilcoxon p≤0.004 in every scenario), better returns in crash and adversarial scenarios (p<0.05), and a Sharpe ratio that is not significantly different.
+Across 10 unseen seeds per scenario (`make bench`), the agents have significantly lower drawdown and volatility than the rules-based portfolio (lower drawdown and volatility in 40 of 40 runs; Wilcoxon p=0.002 in every scenario, with market impact and liquidity limits on), better returns in crash and adversarial scenarios (p<0.05), and a Sharpe ratio that is not significantly different.
 
 Lower risk is partly just holding less risk, so the report also scales the rules-based portfolio with cash to the agents' realised volatility (**risk-matched**). At equal risk, in the crash scenario, the agents still have a lower drawdown (8.4% vs 9.4%) and higher CAGR (13.7% vs 10.7%); 44 of 50 clients have a lower drawdown.
 
@@ -146,7 +146,7 @@ Lower risk is partly just holding less risk, so the report also scales the rules
 
 - **Risk-model calibration:** every day the system records each client's ex-ante volatility and a Student-t VaR, then scores them against the next day's return. The std of the standardised return is 0.96–1.04 (1 is perfect), and VaR99 passes the Kupiec test for 50 of 50 clients in every scenario.
 - **Ablation** (`make ablation`): the RiskAgent and the vol target each reduce crash drawdown significantly. The momentum signal adds nothing; this is reported, not tuned away.
-- **Scale** (`make scale`): 500 clients × 504 days run in 46 s on 4 processes (3.8× faster than one), with results bit-identical to a single process.
+- **Scale** (`make scale`): 500 clients × 504 days run in 53 s on 4 processes (4.1× faster than one), with results bit-identical to a single process.
 
 ### Concurrency: parallel desks, no double trading
 
@@ -158,6 +158,20 @@ Lower risk is partly just holding less risk, so the report also scales the rules
   - Re-delivering a batch is a no-op.
   - An account books at most once per day.
 - **Tests:** `tests/test_concurrency.py` races 32 threads on one batch, races two desks on one account 50 times, delivers every booking twice, and compares thread counts. Details and timings are in [RESULTS.md](RESULTS.md) §8.
+
+### Realistic trading: impact, liquidity, T+1 settlement
+
+On by default (`realistic_execution`; set it to false for the frictionless model).
+
+- **Market impact:** on top of fees, an order of size Q in a fund that trades V a day costs `0.5 · σ · sqrt(Q/V)` of Q (the square-root law), so a trade 4× larger pays 2× the rate. Every fund has a daily traded value in `data/universe.json` (`adv_usd`).
+- **Participation limit:** the firm trades at most 10% of a fund's daily volume, shared among clients pro rata to capital. Compliance refuses any order above it (`PARTICIPATION_LIMIT`), even a remediation order.
+- **Forced sales:** when a forced sale is too big for one day, the account is escalated the same day with cause `liquidity` and sold down at the maximum pace. That escalation never triggers a mandate amendment.
+- **Cash flows:**
+  - Withdrawals that can't be funded today are paid in instalments.
+  - Deposits are credited on arrival.
+  - At the default size every flow is paid by the end of the run.
+- **T+1 settlement:** cash moves the next business day. Interest is paid on settled cash only, and Compliance refuses any batch that would overdraw settled cash on a future date (`SETTLEMENT_OVERDRAFT`).
+- **Capacity study:** `python -m apms.capacity` (or `make capacity`) reruns the same strategy with the firm 1×, 10×, 100× and 1000× bigger, against a frictionless reference. See [RESULTS.md](RESULTS.md) §9.
 
 ### Real market prices
 
@@ -196,7 +210,8 @@ src/apms/
   universe.py        20-instrument default universe and mutable reference data (ratings, sanctions)
   market.py          regime-switching simulator, CSV loader, no-lookahead feed
   clients.py         profile templates, client generation and IO, rebase and amendment
-  transition.py      the single pure state-transition function (shared by Compliance and Execution)
+  transition.py      the single pure state-transition function (shared by Compliance and Execution):
+                     fees, square-root impact, T+1 settlement
   optim.py           mandate -> linear constraints; SLSQP / HiGHS solvers; least-violation LP
   agents/            research, risk, portfolio_manager, compliance, execution
   orchestrator.py    daily loop, escalation and review desk, both benchmarks
@@ -207,6 +222,7 @@ src/apms/
   bench.py           multi-seed benchmark with paired Wilcoxon tests
   ablation.py        one-agent-off study
   scale.py           measured throughput and sharding check
+  capacity.py        the same strategy at 1x-1000x firm size: impact, liquidity escalations
   fetch_real.py      downloads data/real/prices.csv (ETF proxies + T-bill rate) from Yahoo Finance
 tests/               unit, property-based (Hypothesis), edge-case and end-to-end invariant tests
 data/                sample evaluation book (50 clients), universe, simulated prices
