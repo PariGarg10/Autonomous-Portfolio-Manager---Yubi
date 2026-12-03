@@ -51,3 +51,19 @@ def assert_hard_invariants(res):
         for a, b in zip(days[:-1], days[1:], strict=True):
             streak = streak + 1 if b == a + 1 and a not in amended.get(client, ()) else 1
             assert streak <= res.config.escalation_sla_days, (client, days)
+
+
+def build_custom(scenario: Scenario, clients: list[ClientSpec] | None = None, n_days: int = 60,
+                 seed: int = 7, n_clients: int = 5, market_edit=None, **cfg) -> Orchestrator:
+    """Like run_custom, but returns the orchestrator unrun (so a test can break one of its parts).
+    Single desk thread, so an injected failure hits a deterministic point."""
+    cfg.setdefault("desk_threads", 1)
+    config = SimConfig(seed=seed, n_days=n_days, n_clients=n_clients, scenario=scenario.name, **cfg)
+    ref = ReferenceData(DEFAULT_UNIVERSE)
+    rng = np.random.default_rng(seed)
+    clients = clients if clients is not None else generate_clients(n_clients, rng)
+    market = MarketSimulator(DEFAULT_UNIVERSE, forced_regimes=scenario.forced_regimes,
+                             price_shocks=scenario.price_shocks).generate(n_days, 252, rng)
+    if market_edit is not None:
+        market_edit(market)
+    return Orchestrator(config, ref, clients, market, scenario)

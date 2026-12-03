@@ -57,6 +57,7 @@ def _print(s: dict) -> None:
     print(f"[{s['scenario']:>11}] {'PASS' if _passed(s) else 'FAIL'}  "
           f"silent_breaches={inv['silent_breach_days']} unsuitable_trades={inv['unsuitable_trades']} "
           f"max_escalation_streak={inv['max_escalation_streak']}/{inv['escalation_sla_days']} "
+          f"verifier_rejects={inv['verifier_rejections']} "
           f"escalated_days={ops['escalations']} cured={ops['passive_exceptions_cured']} | "
           f"agents vs rules-based: Sharpe {c['sharpe']:.2f}/{r['sharpe']:.2f} "
           f"MDD {c['max_drawdown']:.1%}/{r['max_drawdown']:.1%} vol {c['volatility']:.1%}/{r['volatility']:.1%} | "

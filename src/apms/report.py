@@ -27,6 +27,8 @@ def invariant_failures(inv: dict) -> list[str]:
         "unsuitable trades": inv["unsuitable_trades"] == 0,
         "unapproved or negative bookings": inv["unapproved_or_negative_bookings"] == 0,
         "orders above the participation limit": inv.get("participation_breaches", 0) == 0,
+        "independent verifier rejections": inv.get("verifier_rejections", 0) == 0,
+        "verifier disagreements with the approved state": inv.get("verifier_disagreements", 0) == 0,
         "mandate escalation streak beyond the SLA":
             inv.get("max_escalation_streak", 0) <= inv.get("escalation_sla_days", 5),
         "ledger chain": inv["ledger_chain_valid"],
@@ -55,6 +57,9 @@ def write_run(res: RunResult, out: Path, label: str | None = None) -> dict:
             "unsuitable_trades": res.stats["unsuitable_trades"],
             "unapproved_or_negative_bookings": res.stats["unapproved_or_negative_bookings"],
             "participation_breaches": res.stats["participation_breaches"],
+            "verifier_checks": res.stats["verifier_checks"],
+            "verifier_rejections": res.stats["verifier_rejections"],
+            "verifier_disagreements": res.stats["verifier_disagreements"],
             "max_escalation_streak": res.stats["max_escalation_streak"],
             "escalation_sla_days": res.stats["escalation_sla_days"],
             "ledger_chain_valid": verify(res.ledger.entries),
@@ -164,6 +169,9 @@ def write_html(summaries: list[dict], path: Path) -> None:
         tiles = [
             ("Silent breach-days", inv["silent_breach_days"], inv["silent_breach_days"] == 0),
             ("Unsuitable trades", inv["unsuitable_trades"], inv["unsuitable_trades"] == 0),
+            ("Independent verifier: rejections / disagreements",
+             f'{inv["verifier_rejections"]} / {inv["verifier_disagreements"]} of {inv["verifier_checks"]:,} checks',
+             inv["verifier_rejections"] == 0 and inv["verifier_disagreements"] == 0),
             ("Longest mandate escalation (days) / SLA", f"{streak} / {sla}", streak <= sla),
             ("Escalated days (mandate + liquidity)", ops["escalations"], None),
             ("Exceptions auto-cured", ops["passive_exceptions_cured"], None),

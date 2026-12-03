@@ -13,6 +13,10 @@ Safe under concurrency. Many client desks may call ``execute`` at the same time
   returns the original result, so a retry can never trade an account twice.
 * **One booking per account per day.** A second, different batch for the same
   account and day is refused, as is an approval dated before the last booking.
+* **Independent verification.** Before booking, a separately written verifier
+  (``verifier.py``) re-derives the trade and checks trade validity against the
+  client's mandate as held by Execution. Any HARD finding, including any
+  disagreement with the state Compliance approved, refuses the booking.
 """
 
 from __future__ import annotations
@@ -24,8 +28,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..domain import Mandate
 from ..transition import TransitionResult, apply_batch, batch_digest, state_hash
 from ..universe import ReferenceData
+from ..verifier import Claimed, IndependentVerifier, VerifierResult
 from .compliance import ApprovedBatch
 
 
@@ -39,6 +45,14 @@ class StaleApprovalError(UnauthorisedTradeError):
 
 class DoubleTradeError(UnauthorisedTradeError):
     """A second, different batch for an account that has already traded that day."""
+
+
+class VerifierRejection(UnauthorisedTradeError):
+    """The independent verifier found a HARD problem; nothing was booked."""
+
+    def __init__(self, result: VerifierResult):
+        super().__init__("; ".join(str(f) for f in result.hard))
+        self.result = result
 
 
 @dataclass
@@ -63,6 +77,9 @@ class ExecutionAgent:
         self.batches = 0
         self.fills = 0
         self.duplicates_suppressed = 0
+        self.verifier_rejections = 0
+        self.verifier_disagreements = 0
+        self.verifier = IndependentVerifier(ref)
         self._guard = threading.Lock()  # protects the lock table and the counters
         self._locks: dict[str, threading.Lock] = {}
         self._last: dict[str, _Last] = {}
@@ -79,7 +96,10 @@ class ExecutionAgent:
         with self._lock_for(account.client_id):
             account.cash += amount
 
-    def execute(self, batch: ApprovedBatch, account: Account) -> TransitionResult:
+    def execute(self, batch: ApprovedBatch, account: Account, mandate: Mandate | None = None,
+                capacity: np.ndarray | None = None) -> TransitionResult:
+        """Book ``batch`` on ``account``. ``mandate`` and ``capacity`` are Execution's own copy
+        of the client's rules and today's participation allowance, for the verifier."""
         # Stateless checks first: who, what, and whether compliance really signed it.
         if batch.client_id != account.client_id:
             raise UnauthorisedTradeError("batch approved for a different account")
@@ -103,6 +123,16 @@ class ExecutionAgent:
             now = state_hash(account.units, account.cash, account.pending if settle else None)
             if now + (":settle" if settle else "") != batch.base_state:
                 raise StaleApprovalError("account changed after the batch was approved")
+            exp = batch.expected
+            check = self.verifier.verify(
+                account.units, account.cash, batch.orders, batch.cash_flow, batch.prices, mandate,
+                impact=batch.impact, capacity=capacity, pending=account.pending if settle else None,
+                day=batch.day, claimed=Claimed(exp.units, exp.cash, exp.costs, exp.pending))
+            if not check.ok:
+                with self._guard:
+                    self.verifier_rejections += 1
+                    self.verifier_disagreements += int(check.disagreement)
+                raise VerifierRejection(check)
             result = apply_batch(account.units, account.cash, batch.prices, batch.orders, batch.cash_flow,
                                  self.ref.cost, impact=batch.impact,
                                  pending=account.pending if settle else None, day=batch.day,

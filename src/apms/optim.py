@@ -48,7 +48,7 @@ def build_constraints(mandate: Mandate, ref: ReferenceData, buffer: float, cash_
     bounds = [(0.0, single if eligible[i] else 0.0) for i in range(n)]
 
     cash_lo, cash_hi = mandate.class_bands[AssetClass.CASH]
-    cb = min(cash_buffer, (cash_hi - cash_lo) / 4)
+    cb = max(0.0, min(cash_buffer, (cash_hi - cash_lo) / 4))
     c_lo = max(cash_lo, mandate.min_cash) + (cb if max(cash_lo, mandate.min_cash) > 0 else 0.0)
     c_hi = cash_hi - (cb if cash_hi < 1 else 0.0)
     if c_lo > c_hi:
@@ -58,7 +58,7 @@ def build_constraints(mandate: Mandate, ref: ReferenceData, buffer: float, cash_
     rows, rhs = [], []
     for cls in INVESTABLE_CLASSES:
         lo, hi = mandate.class_bands[cls]
-        b = min(buffer, (hi - lo) / 4)
+        b = max(0.0, min(buffer, (hi - lo) / 4))  # never negative (inverted band)
         mask = np.append(ref.class_masks[cls], False).astype(float)
         if lo > 0:
             rows.append(-mask)

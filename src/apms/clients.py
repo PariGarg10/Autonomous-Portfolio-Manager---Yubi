@@ -67,42 +67,6 @@ def rebase_mandate(m: Mandate, new_profile: int, keep_overrides: bool = True) ->
     return replace(base, max_single_weight=single, min_cash=max(base.min_cash, m.min_cash)).validate()
 
 
-def amend_for_feasibility(m: Mandate, ref, buffer: float) -> Mandate | None:
-    """Smallest relaxation (in this order) that makes the mandate feasible with a normal buffer.
-
-    1. raise the single-name cap in 5pp steps (up to 50%);
-    2. lower each investable class floor to what its eligible instruments can reach;
-    3. raise the cash ceiling to absorb whatever cannot be invested.
-    Suitability (ratings, restrictions, exclusions) is never relaxed.
-    """
-    from .optim import build_constraints, solve_feasible
-
-    def ok(x: Mandate) -> bool:
-        return solve_feasible(build_constraints(x, ref, buffer, buffer / 4), ref.ratings) is not None
-
-    single = m.max_single_weight
-    while single < 0.5 - 1e-12:
-        single = min(0.5, round(single + 0.05, 10))
-        cand = replace(m, max_single_weight=single)
-        if ok(cand):
-            return cand.validate()
-    bands = dict(m.class_bands)
-    eligible = ref.eligible(m)
-    for cls in (FI, EQ, ALT):
-        lo, hi = bands[cls]
-        reach = float((ref.class_masks[cls] & eligible).sum()) * max(single - buffer, 0.0)
-        if reach < lo + buffer:
-            bands[cls] = (max(0.0, reach - 2 * buffer), hi)
-    floors = sum(bands[c][0] for c in (FI, EQ, ALT))
-    bands[C] = (bands[C][0], max(bands[C][1], min(1.0, 1.0 - floors)))
-    cand = replace(m, max_single_weight=single, class_bands=bands)
-    try:
-        cand.validate()
-    except ValueError:
-        return None
-    return cand if ok(cand) else None
-
-
 @dataclass(frozen=True)
 class ClientSpec:
     client_id: str

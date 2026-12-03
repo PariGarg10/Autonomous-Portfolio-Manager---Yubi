@@ -7,13 +7,13 @@ import pytest
 
 from apms.clients import (
     ClientSpec,
-    amend_for_feasibility,
     clients_to_json,
     load_clients,
     mandate_for_profile,
     rebase_mandate,
 )
 from apms.domain import AssetClass, MandateError
+from apms.feasibility import minimal_amendment
 from apms.scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
 from apms.universe import DEFAULT_UNIVERSE, ReferenceData
 from helpers import assert_hard_invariants, run_custom
@@ -132,8 +132,8 @@ def test_rebase_keeps_exclusions_and_amendment_keeps_suitability():
     ref = ReferenceData(DEFAULT_UNIVERSE)
     for t in ("MUNI", "GOVT_L", "CORP_IG"):
         ref.set_restricted(t, True)
-    a = amend_for_feasibility(r, ref, 0.02)
-    assert a is not None and a.max_instrument_risk == r.max_instrument_risk
+    a, _ = minimal_amendment(r, ref, 0.02, 0.005)
+    assert a.max_instrument_risk == r.max_instrument_risk
     assert a.excluded_sectors == r.excluded_sectors
 
 

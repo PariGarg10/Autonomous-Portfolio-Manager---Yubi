@@ -185,9 +185,9 @@ def test_at_least_once_delivery_changes_nothing(monkeypatch):
     normal = _run(4)
     original = ExecutionAgent.execute
 
-    def deliver_twice(self, batch, account):
-        first = original(self, batch, account)
-        assert original(self, batch, account) is first
+    def deliver_twice(self, batch, account, *args):
+        first = original(self, batch, account, *args)
+        assert original(self, batch, account, *args) is first
         return first
 
     monkeypatch.setattr(ExecutionAgent, "execute", deliver_twice)

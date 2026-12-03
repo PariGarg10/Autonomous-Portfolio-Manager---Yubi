@@ -30,6 +30,12 @@ from ..universe import ReferenceData
 from .research import Forecast
 
 
+def _sane(x: np.ndarray | None, cons) -> bool:
+    """A solver result is used only if it is finite and inside the constraints (a solver
+    returning NaN/inf, or garbage, falls through to the next, simpler method)."""
+    return x is not None and bool(np.all(np.isfinite(x))) and cons.feasible(x, tol=1e-7)
+
+
 @dataclass(frozen=True)
 class Candidate:
     method: str
@@ -65,10 +71,10 @@ class PortfolioManagerAgent:
             start = x0 if cons.feasible(x0, tol=1e-9) else feasible
             x = solve_mean_variance(cons, fc.mu, self.rf, fc.cov, mandate.risk_aversion, x0, start,
                                     vol_cap, self.turnover_penalty)
-            if x is not None:
+            if _sane(x, cons):
                 yield Candidate("mean_variance" + tag, x[:-1], float(x[-1]))
             x = solve_min_variance(cons, fc.cov, feasible)
-            if x is not None:
+            if _sane(x, cons):
                 yield Candidate("min_variance" + tag, x[:-1], float(x[-1]))
             yield Candidate("feasible_lp" + tag, feasible[:-1], float(feasible[-1]))
 

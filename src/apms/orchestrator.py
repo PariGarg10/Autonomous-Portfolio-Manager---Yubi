@@ -46,21 +46,34 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .agents.compliance import ComplianceAgent, check_state, portfolio_weights
-from .agents.execution import Account, ExecutionAgent
+from .agents.execution import Account, ExecutionAgent, VerifierRejection
 from .agents.portfolio_manager import PortfolioManagerAgent
 from .agents.research import Forecast, ResearchAgent
 from .agents.risk import RiskAgent
-from .clients import ClientSpec, amend_for_feasibility, rebase_mandate
+from .clients import ClientSpec, rebase_mandate
 from .config import SimConfig
 from .domain import INVESTABLE_CLASSES, Mandate, Side
+from .feasibility import diagnose, minimal_amendment
 from .ledger import AuditLedger
 from .market import TRADING_DAYS, MarketFeed, MarketPath
-from .optim import build_constraints, solve_closest, solve_feasible, solve_least_violation, with_trade_box
+from .optim import build_constraints, solve_closest, solve_least_violation, with_trade_box
 from .scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
 from .transition import apply_batch, nav, settle_due, settled_cash
 from .universe import ReferenceData
 
 MAX_WITHDRAWAL_FRACTION = 0.95
+
+
+def _mandate_changes(old: Mandate, new: Mandate) -> dict:
+    """Before/after of every limit an amendment changed."""
+    out: dict = {}
+    for f in ("max_single_weight", "min_cash", "max_risk_score"):
+        if getattr(old, f) != getattr(new, f):
+            out[f] = [round(getattr(old, f), 6), round(getattr(new, f), 6)]
+    for c, band in new.class_bands.items():
+        if old.class_bands[c] != band:
+            out[f"band:{c.value}"] = [[round(x, 6) for x in old.class_bands[c]], [round(x, 6) for x in band]]
+    return out
 
 
 def _pct_ms(xs: list[float], q: float) -> float:
@@ -81,6 +94,7 @@ class _Day:
     forecast: Forecast
     var_q: tuple[float, float]
     impact: np.ndarray | None  # market-impact coefficients today (None = frictionless execution)
+    halted: str | None = None  # why no trading is allowed today (stale prices, no forecast), else None
 
 
 @dataclass
@@ -117,6 +131,7 @@ class ClientBook:
     escalated_day: int = -1
     consecutive_escalations: int = 0
     max_mandate_streak: int = 0  # longest run of consecutive mandate-escalation days (must be <= SLA)
+    agent_failures: int = 0  # days this desk's decision chain raised (fail closed: nothing booked)
     amendments: int = 0
     methods: dict[str, int] = field(default_factory=dict)
     # naive benchmark
@@ -172,6 +187,9 @@ class Orchestrator:
         self.rejected: list[str] = []
         self._q_cache: dict[float, tuple[float, float]] = {}
         self._tl = threading.local()  # which desk's journal the current thread writes to
+        self._last_fc: Forecast | None = None  # last valid forecast (used if Research fails)
+        self._prev_prices: np.ndarray | None = None
+        self.system_failures: dict[str, int] = {}  # firm-level agent failures, by agent
         self._onboard(clients)
 
     # ------------------------------------------------------------------ setup
@@ -183,11 +201,11 @@ class Orchestrator:
                 self._log(-1, "ONBOARDING_REJECTED", spec.client_id, reason="duplicate client id")
                 continue
             seen.add(spec.client_id)
-            cons = build_constraints(spec.mandate, self.ref, 0.0, 0.0)
-            if solve_feasible(cons, self.ref.ratings) is None:
+            diag = diagnose(spec.mandate, self.ref)
+            if not diag.feasible:
                 self.rejected.append(spec.client_id)
                 self._log(-1, "ONBOARDING_REJECTED", spec.client_id,
-                                   reason="mandate infeasible with current universe")
+                          reason="mandate infeasible with current universe", conflicts=diag.to_json())
                 continue
             acct = Account(spec.client_id, np.zeros(self.ref.n), float(spec.initial_capital))
             # Review day from the client id, not list position: a client gets the same schedule
@@ -211,7 +229,11 @@ class Orchestrator:
                                excluded=sorted(spec.mandate.excluded_sectors))
 
     def _feasible(self, m: Mandate) -> bool:
-        return solve_feasible(build_constraints(m, self.ref, 0.002, 0.001), self.ref.ratings) is not None
+        return self._diagnose(m).feasible
+
+    def _diagnose(self, m: Mandate):
+        """Same buffers as the PM's thinnest candidate tier: infeasible here = no target exists."""
+        return diagnose(m, self.ref, 0.002, 0.001)
 
     def _new_mandate(self, t: int, old: Mandate, profile: int) -> Mandate:
         """Accept a profile change; drop personal overrides if they make it infeasible."""
@@ -227,23 +249,24 @@ class Orchestrator:
         return new
 
     def _review_desk(self, t: int, b: ClientBook) -> None:
-        """Simulated human review: the smallest documented relaxation that restores feasibility.
+        """Simulated human review: applies exactly the minimal relaxation that ``feasibility``
+        computes (at the PM's normal buffers, so the amended mandate has room to trade).
 
         In production this is a ticket that needs client sign-off; here it is applied
         automatically after the escalation SLA so that infeasible windows are bounded.
+        Suitability (ratings, sanctions, exclusions) is never relaxed.
         """
         old = b.mandate
-        new = amend_for_feasibility(old, self.ref, self.cfg.compliance_buffer)
-        if new is None:
+        fix = minimal_amendment(old, self.ref, self.cfg.compliance_buffer, self.cfg.cash_buffer)
+        if fix is None:
             self._log(t, "MANDATE_AMENDMENT_FAILED", old.client_id)
             return
+        new, report = fix
         b.mandate = new
         b.amendments += 1
         b.consecutive_escalations = 0
         self._log(t, "MANDATE_AMENDED", old.client_id, actor="review_desk(simulated)",
-                           single_name_cap=[old.max_single_weight, new.max_single_weight],
-                           class_bands={c.value: [list(old.class_bands[c]), list(new.class_bands[c])]
-                                        for c in new.class_bands if old.class_bands[c] != new.class_bands[c]})
+                  conflicts=report.to_json(), changes=_mandate_changes(old, new))
 
     def _var_q(self, fc) -> tuple[float, float]:
         key = round(fc.tail_dof, 6)
@@ -284,7 +307,13 @@ class Orchestrator:
             flows_frac: dict[str, float] = {}
             changed_clients: set[str] = set()
             ref_changed = False
+            applied_events: set = set()
             for ev in self.scenario.events.get(t, []):
+                if ev in applied_events:  # the same event delivered twice: apply it once
+                    self._log(t, "DUPLICATE_EVENT_IGNORED", getattr(ev, "client_id", None),
+                              event=type(ev).__name__, detail=repr(ev))
+                    continue
+                applied_events.add(ev)
                 if isinstance(ev, RatingChange):
                     self.ref.set_rating(ev.ticker, ev.rating)
                     ref_changed = True
@@ -300,12 +329,32 @@ class Orchestrator:
                             b.mandate = self._new_mandate(t, b.mandate, ev.profile)
                 elif isinstance(ev, CashFlow):
                     flows_frac[ev.client_id] = flows_frac.get(ev.client_id, 0.0) + ev.fraction
-            regime_flip = self.risk.update_market(self.feed.history())
+            halted = None
+            # A price row identical to yesterday's for every instrument is a stuck feed, not a
+            # market: no trading on prices that cannot be trusted (fail closed) until it refreshes.
+            if self._prev_prices is not None and np.array_equal(prices, self._prev_prices):
+                halted = "stale_prices"
+                self._log(t, "PRICE_FEED_STALE", None)
+            self._prev_prices = prices.copy()
+            try:
+                regime_flip = self.risk.update_market(self.feed.history())
+            except Exception as e:  # keep yesterday's market risk state
+                regime_flip = False
+                self._agent_failed(t, "risk", e)
             if regime_flip:
                 self._log(t, "REGIME", None, stressed=self.risk.market_stressed)
-            fc = self.research.forecast(self.feed.history())
+            try:
+                fc = self.research.forecast(self.feed.history())
+                self._last_fc = fc
+            except Exception as e:  # trade on the last valid forecast; none yet -> no trading today
+                self._agent_failed(t, "research", e)
+                if self._last_fc is None:
+                    halted = halted or "no_forecast"
+                    fc = self._fallback_forecast()
+                else:
+                    fc = self._last_fc
             day = _Day(t, prices, rf_daily, flows_frac, frozenset(changed_clients), ref_changed,
-                       regime_flip, fc, self._var_q(fc), self._impact_today())
+                       regime_flip, fc, self._var_q(fc), self._impact_today(), halted)
             # Client desks work concurrently: each touches only its own account and journal.
             if pool is None:
                 for b in self.books:
@@ -328,6 +377,17 @@ class Orchestrator:
         return RunResult(self.cfg, self.scenario, self.books, self.ledger, self.rejected, stats,
                          self.ref.tickers, self.market.regimes[self.market.burn_in:])
 
+
+    def _agent_failed(self, t: int, agent: str, err: Exception, client: str | None = None) -> None:
+        """Record an agent failure. Only the exception type goes in the ledger (deterministic)."""
+        if client is None:
+            self.system_failures[agent] = self.system_failures.get(agent, 0) + 1
+        self._log(t, "AGENT_FAILURE", client, agent=agent, error=type(err).__name__)
+
+    def _fallback_forecast(self) -> Forecast:
+        """Placeholder forecast for a day with no valid forecast at all; never traded on."""
+        n = self.ref.n
+        return Forecast(np.zeros(n), np.eye(n) * 1e-4, 30.0)
 
     def _impact_today(self) -> np.ndarray | None:
         """Square-root impact coefficient Y * sigma_daily / sqrt(ADV), from the last 21 closes."""
@@ -403,9 +463,25 @@ class Orchestrator:
             if np.abs(w - b.target).max() > self.cfg.drift_threshold:
                 reasons.append("drift")
         applied = 0.0
-        if reasons:
+        if reasons and day.halted:
+            # Trading halted firm-wide today (e.g. a stuck price feed): nothing is traded, a
+            # withdrawal is carried to the next day, and an account already in breach is
+            # escalated to a human instead of being traded on untrustworthy inputs.
+            if exceptions:
+                self._escalate_without_trading(t, b, day.halted, reasons)
+        elif reasons:
             t1 = time.perf_counter()
-            applied = self._rebalance(t, b, prices, flow, exceptions, reasons, fc, day.impact)
+            try:
+                applied = self._rebalance(t, b, prices, flow, exceptions, reasons, fc, day.impact)
+            except Exception as e:
+                # Any agent in this desk's chain failed (PM, optimiser, Compliance, Execution).
+                # Fail closed: nothing more is booked for this client today; if the account is
+                # in breach a human is told the same day. Other clients are unaffected.
+                b.agent_failures += 1
+                self._agent_failed(t, "desk", e, b.spec.client_id)
+                if check_state(acct.units, acct.cash, prices, b.mandate, self.ref,
+                               acct.pending if real else None):
+                    self._escalate_without_trading(t, b, "system_failure", reasons)
             b.latency.append(time.perf_counter() - t1)
         b.unpaid_flow = requested - applied
         if abs(b.unpaid_flow) < 0.01:
@@ -446,6 +522,13 @@ class Orchestrator:
             journal.append((day, kind, client, data))
 
     # -------------------------------------------------------------- rebalance
+    def _escalate_without_trading(self, t: int, b: ClientBook, cause: str, reasons: list[str]) -> None:
+        """A breach that cannot be worked on today for an operational reason (not the mandate)."""
+        b.escalations += 1
+        b.escalated_day = t
+        self._log(t, "ESCALATION", b.spec.client_id, cause=cause, reasons=reasons,
+                  detail="no trading today for an operational reason; routed to a human")
+
     def _flow_attempts(self, flow: float) -> tuple[float, ...]:
         """A withdrawal that cannot be funded today is paid in instalments (realistic mode):
         the largest of 1, 1/2, 1/4 ... 1/64 of it that can be funded within today's
@@ -490,7 +573,8 @@ class Orchestrator:
                         self._log(t, "REJECTED", cid, method=cand.method,
                                   violations=[str(v) for v in r.violations])
                         continue
-                    self._book(t, b, r.approved, prices, cand.method, reasons, cap)
+                    if not self._book(t, b, r.approved, prices, cand.method, reasons, cap):
+                        return 0.0
                     b.target = cand.weights
                     b.consecutive_escalations = 0
                     return f
@@ -500,7 +584,8 @@ class Orchestrator:
             for f in self._flow_attempts(flow) + ((0.0,) if flow else ()):
                 r = review([], f)
                 if r.approved is not None:
-                    self._book(t, b, r.approved, prices, "hold", reasons, cap)
+                    if not self._book(t, b, r.approved, prices, "hold", reasons, cap):
+                        return 0.0
                     b.consecutive_escalations = 0
                     return f
         # The account is in breach and no compliant target can be booked today. Two causes:
@@ -519,13 +604,16 @@ class Orchestrator:
                 self._review_desk(t, b)  # takes effect from the next trading day
             detail = ("no compliant portfolio exists for this mandate today; "
                       "routed to human review, remediating toward compliance")
+            conflicts = self._diagnose(m).to_json()
             x = solve_least_violation(m, self.ref)
         else:
+            conflicts = []
             b.liquidity_escalations += 1
             detail = ("a compliant portfolio exists but is beyond today's participation limit; "
                       "remediating at the maximum allowed pace")
             x = solve_closest(build_constraints(m, self.ref, 0.002, 0.001), np.append(w_now, c_now))
-        self._log(t, "ESCALATION", cid, cause=cause, reasons=reasons, detail=detail)
+        self._log(t, "ESCALATION", cid, cause=cause, reasons=reasons, detail=detail,
+                  **({"conflicts": conflicts} if cause == "mandate" else {}))
         if x is not None:
             for f in self._flow_attempts(flow) + ((0.0,) if flow else ()):
                 orders = self.pm.orders_for(x[:-1], float(x[-1]), acct.units, acct.cash, prices, f, 0.0,
@@ -535,13 +623,21 @@ class Orchestrator:
                     self._log(t, "REJECTED", cid, method="remediation",
                               violations=[str(v) for v in r.violations])
                 else:
-                    self._book(t, b, r.approved, prices, "remediation", reasons, cap)
+                    if not self._book(t, b, r.approved, prices, "remediation", reasons, cap):
+                        return 0.0
                     b.target = x[:-1]
                     return f
         return 0.0
 
-    def _book(self, t, b: ClientBook, batch, prices, method, reasons, cap=None) -> None:
-        res = self.execution.execute(batch, b.account)
+    def _book(self, t, b: ClientBook, batch, prices, method, reasons, cap=None) -> bool:
+        """Book an approved batch. Returns False (nothing booked) if Execution's independent
+        verifier refuses it: the system fails closed and the refusal fails the run's gate."""
+        try:
+            res = self.execution.execute(batch, b.account, b.mandate, cap)
+        except VerifierRejection as e:
+            self._log(t, "VERIFIER_REJECT", b.spec.client_id, method=method, digest=batch.digest,
+                      disagreement=e.result.disagreement, findings=[str(f) for f in e.result.hard])
+            return False
         # Independent post-trade audit (does not reuse compliance's code path).
         elig = self.ref.eligible(b.mandate)
         for o in batch.orders:
@@ -562,6 +658,7 @@ class Orchestrator:
                   orders=[[self.ref.tickers[o.instrument], o.side.value, round(o.units, 8)]
                           for o in batch.orders],
                   costs=round(res.costs, 6), impact_costs=round(res.impact_costs, 6))
+        return True
 
     # -------------------------------------------------------------- benchmark
     def _benchmark_step(self, t, b: ClientBook, prices, flow, impact=None) -> None:
@@ -671,6 +768,10 @@ class Orchestrator:
             "compliance_reviews": self.compliance.reviews,
             "compliance_rejections": self.compliance.rejections,
             "duplicate_deliveries_suppressed": self.execution.duplicates_suppressed,
+            "verifier_checks": self.execution.batches + self.execution.verifier_rejections,
+            "verifier_rejections": self.execution.verifier_rejections,
+            "verifier_disagreements": self.execution.verifier_disagreements,
+            "agent_failures": sum(b.agent_failures for b in books) + sum(self.system_failures.values()),
             "participation_breaches": sum(b.participation_breaches for b in books),
             "liquidity_escalation_days": sum(b.liquidity_escalations for b in books),
             "withdrawal_instalment_days": sum(b.instalment_days for b in books),
