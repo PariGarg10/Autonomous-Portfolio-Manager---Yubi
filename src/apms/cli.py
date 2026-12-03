@@ -16,6 +16,7 @@ import json
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -65,7 +66,8 @@ def cmd_run(args, scenarios: list[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     jobs = [(_cfg(args, sc), str(out), args.clients, args.universe, args.prices) for sc in scenarios]
     if args.workers > 1 and len(jobs) > 1:
-        with ProcessPoolExecutor(max_workers=min(args.workers, len(jobs))) as pool:
+        with ProcessPoolExecutor(max_workers=min(args.workers, len(jobs)),
+                                 mp_context=get_context("spawn")) as pool:
             summaries = list(pool.map(_run_one, jobs))
     else:
         summaries = [_run_one(j) for j in jobs]

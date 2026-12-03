@@ -6,9 +6,9 @@ state-transition function lives in ``transition.py``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Mapping
 
 
 class AssetClass(str, Enum):
@@ -63,7 +63,7 @@ class Mandate:
     risk_aversion: float  # mean-variance gamma
     excluded_sectors: frozenset[str] = field(default_factory=frozenset)
 
-    def validate(self) -> "Mandate":
+    def validate(self) -> Mandate:
         if not 1 <= self.risk_profile <= 5:
             raise MandateError(f"{self.client_id}: risk_profile must be 1..5")
         if not 1 <= self.max_instrument_risk <= 5:

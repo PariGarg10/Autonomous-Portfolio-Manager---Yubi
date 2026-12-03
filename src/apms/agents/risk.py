@@ -26,6 +26,7 @@ class ClientRiskState:
 
 @dataclass
 class RiskAgent:
+    enabled: bool = True
     stress_ratio: float = 1.6
     stress_multiplier: float = 0.75
     derisk_multiplier: float = 0.6
@@ -58,6 +59,8 @@ class RiskAgent:
 
     def vol_budget(self, client_id: str, mandate: Mandate) -> float:
         cap = mandate.target_vol
+        if not self.enabled:
+            return cap
         if self.market_stressed:
             cap *= self.stress_multiplier
         if self.clients.get(client_id, ClientRiskState()).derisked:

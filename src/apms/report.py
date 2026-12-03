@@ -101,6 +101,38 @@ def _line_chart(series: dict[str, list[float]], regimes: list[int], w: int = 760
     return "".join(parts)
 
 
+def _calibration_chart(curve: list[dict], size: int = 260) -> str:
+    if not curve:
+        return ""
+    hi = max(max(c["predicted_vol"], c["realised_vol"]) for c in curve) * 1.1
+    m = 36
+
+    def xy(px, py):
+        return m + (size - m - 8) * px / hi, size - m - (size - m - 8) * py / hi
+
+    x0, y0 = xy(0, 0)
+    x1, y1 = xy(hi, hi)
+    parts = [f'<svg viewBox="0 0 {size} {size}" style="max-width:{size}px" role="img" '
+             f'aria-label="Predicted versus realised volatility">',
+             f'<line x1="{x0}" y1="{y0}" x2="{x1:.1f}" y2="{y1:.1f}" stroke="#d1d5db" stroke-dasharray="4 3"/>']
+    for k in range(5):
+        v = hi * k / 4
+        x, _ = xy(v, 0)
+        _, y = xy(0, v)
+        parts.append(f'<text x="{x:.1f}" y="{size - m + 14}" font-size="10" text-anchor="middle" fill="#6b7280">{v:.0%}</text>'
+                     f'<text x="{m - 4}" y="{y + 3:.1f}" font-size="10" text-anchor="end" fill="#6b7280">{v:.0%}</text>')
+    pts = " ".join("{:.1f},{:.1f}".format(*xy(c["predicted_vol"], c["realised_vol"])) for c in curve)
+    parts.append(f'<polyline fill="none" stroke="#2563eb" stroke-width="2" points="{pts}"/>')
+    for c in curve:
+        x, y = xy(c["predicted_vol"], c["realised_vol"])
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="#2563eb"><title>predicted '
+                     f'{c["predicted_vol"]:.1%}, realised {c["realised_vol"]:.1%} (n={c["n"]})</title></circle>')
+    parts.append(f'<text x="{size / 2 + m / 2}" y="{size - 4}" font-size="11" text-anchor="middle" fill="#374151">predicted vol</text>'
+                 f'<text x="10" y="{size / 2}" font-size="11" fill="#374151" transform="rotate(-90 10 {size / 2})" '
+                 f'text-anchor="middle">realised vol</text></svg>')
+    return "".join(parts)
+
+
 def _pct(x: float) -> str:
     return f"{x * 100:.1f}%"
 
@@ -109,7 +141,7 @@ def write_html(summaries: list[dict], path: Path) -> None:
     sections = []
     for s in summaries:
         inv, ops, perf = s["invariants"], s["operations"], s["performance"]
-        comp, bench, rules = perf["composite"], perf["benchmark"], perf["rules_benchmark"]
+        comp, rules = perf["composite"], perf["rules_benchmark"]
         ok = inv["silent_breach_days"] == 0 and inv["unsuitable_trades"] == 0 and inv["ledger_chain_valid"]
         tiles = [
             ("Silent breach-days", inv["silent_breach_days"], ok),
@@ -125,6 +157,12 @@ def write_html(summaries: list[dict], path: Path) -> None:
              f'{_pct(comp["volatility"])} / {_pct(rules["volatility"])}', None),
             ("Clients with lower drawdown than rules-based",
              f'{perf["clients_lower_mdd_than_rules"]} / {len(s["_rows"])}', None),
+            ("Max drawdown vs rules-based at equal risk",
+             f'{_pct(comp["max_drawdown"])} / {_pct(perf["rules_benchmark_risk_matched"]["max_drawdown"])}', None),
+            ("Clients within risk target: agents / rules-based",
+             f'{perf["clients_within_110pct_vol_target"]} / {perf["rules_clients_within_110pct_vol_target"]}', None),
+            ("VaR 99% passes Kupiec (clients)", perf["risk_calibration"].get("var99_clients_passing_kupiec", "–"),
+             None),
             ("Runtime", f'{ops["runtime_seconds"]:.1f}s', None),
         ]
         tile_html = "".join(
@@ -158,6 +196,14 @@ def write_html(summaries: list[dict], path: Path) -> None:
   <span class="sw" style="background:#9ca3af"></span>Static portfolio (ignores rules)
   <span class="sw" style="background:#fde2e2"></span>Stress regime</div>
   {chart}
+  <h3>Risk-model calibration (predicted vs realised next-day risk, {perf["risk_calibration"]["observations"]:,} client-days)</h3>
+  <div class="calib">{_calibration_chart(perf["risk_calibration"]["curve"])}
+  <table class="small"><tr><th></th><th>Breach rate</th><th>Expected</th><th>Clients passing Kupiec</th></tr>
+  <tr><td>VaR 95% (Student-t, estimated tails)</td><td>{_pct(perf["risk_calibration"]["var95_exception_rate"])}</td><td>5.0%</td><td>{perf["risk_calibration"].get("var95_clients_passing_kupiec", "–")}</td></tr>
+  <tr><td>VaR 99% (Student-t, estimated tails)</td><td>{_pct(perf["risk_calibration"]["var99_exception_rate"])}</td><td>1.0%</td><td>{perf["risk_calibration"].get("var99_clients_passing_kupiec", "–")}</td></tr>
+  <tr><td>VaR 99% if tails were assumed normal</td><td>{_pct(perf["risk_calibration"]["var99_normal_exception_rate"])}</td><td>1.0%</td><td>–</td></tr>
+  <tr><td>Spread of standardised returns</td><td colspan="3">{perf["risk_calibration"]["z_std"]:.3f} (1.000 = perfectly calibrated)</td></tr>
+  </table></div>
   <details><summary>Per-client results ({len(rows)} clients)</summary>
   <table><thead><tr><th>Client</th><th>Profile</th><th>Exclusions</th><th>Final NAV</th><th>CAGR</th>
   <th>Vol / target</th><th>Sharpe</th><th>Max DD</th><th>Rules-based Sharpe</th><th>Rules-based max DD</th><th>Rebal.</th><th>Cures</th>
@@ -178,7 +224,8 @@ h3{{font-size:14px;color:#374151}} .muted{{color:#6b7280}} code{{font-size:12px}
 .legend{{font-size:12px;color:#374151}} .sw{{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 4px 0 12px;vertical-align:-2px}}
 svg{{width:100%;height:auto}} table{{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}}
 th,td{{border-bottom:1px solid #f1f5f9;padding:4px 6px;text-align:right}} th:first-child,td:first-child,td:nth-child(3){{text-align:left}}
-td.bad{{color:#b91c1c;font-weight:600}} summary{{cursor:pointer;margin-top:12px}}
+td.bad{{color:#b91c1c;font-weight:600}} .calib{{display:flex;gap:24px;align-items:center;flex-wrap:wrap}}
+table.small{{width:auto;font-size:12px}} table.small td,table.small th{{text-align:left;padding:4px 10px}} summary{{cursor:pointer;margin-top:12px}}
 </style></head><body>
 <h1>Autonomous Portfolio Management System: Run Report</h1>
 <p class="muted">Multi-agent system (Research, Risk, Portfolio Manager, Compliance, Execution) managing 50 client

@@ -21,6 +21,33 @@ from ..market import TRADING_DAYS
 class Forecast:
     mu: np.ndarray  # annual expected return
     cov: np.ndarray  # annual covariance
+    tail_dof: float = 30.0  # Student-t degrees of freedom of standardised returns (fat-tail estimate)
+
+    def var_multiplier(self, level: float) -> float:
+        """VaR quantile, in units of sigma, of a unit-variance Student-t with the estimated tails."""
+        from scipy.stats import t
+
+        nu = self.tail_dof
+        return float(t.ppf(level, nu) * np.sqrt((nu - 2) / nu))
+
+
+def estimate_tail_dof(r: np.ndarray, halflife: int = 21) -> float:
+    """Method-of-moments Student-t dof from pooled EWMA-standardised returns.
+
+    Excess kurtosis k of a t(nu) is 6 / (nu - 4), so nu = 4 + 6 / k. Clamped to
+    [4.5, 30] (finite kurtosis; ~normal at 30). Learned from observed prices only.
+    """
+    lam = 0.5 ** (1.0 / halflife)
+    var = r[:20].var(axis=0) + 1e-12
+    z = []
+    for x in r[20:]:
+        z.append(x / np.sqrt(var))
+        var = lam * var + (1 - lam) * x**2
+    z = np.concatenate(z) if z else np.zeros(1)
+    k = float(((z - z.mean()) ** 4).mean() / z.var() ** 2 - 3.0) if z.var() > 0 else 0.0
+    if k <= 0.2:
+        return 30.0
+    return float(np.clip(4.0 + 6.0 / k, 4.5, 30.0))
 
 
 def ledoit_wolf_diag(x: np.ndarray) -> tuple[np.ndarray, float]:
@@ -76,4 +103,4 @@ class ResearchAgent:
         mom = np.clip(mom, -0.5, 0.5)
         mu = (1 - self.signal_weight) * prior + self.signal_weight * mom
         mu = np.clip(mu, self.rf - 0.10, self.rf + 0.25)
-        return Forecast(mu=mu, cov=cov_a)
+        return Forecast(mu=mu, cov=cov_a, tail_dof=estimate_tail_dof(r))

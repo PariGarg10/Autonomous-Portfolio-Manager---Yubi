@@ -9,6 +9,7 @@ import argparse
 import json
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from multiprocessing import get_context
 
 import numpy as np
 
@@ -47,7 +48,7 @@ def _paired(col, *names) -> dict:
     from scipy.stats import wilcoxon
 
     out = {}
-    for a, b in zip(names[::2], names[1::2]):
+    for a, b in zip(names[::2], names[1::2], strict=True):
         x, y = col(a), col(b)
         d = x - y
         p = float(wilcoxon(x, y).pvalue) if np.any(d != 0) and len(d) >= 6 else 1.0
@@ -66,12 +67,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="out/bench.json")
     a = p.parse_args(argv)
     jobs = [(sc, 1000 + k, a.days) for sc in a.scenarios.split(",") for k in range(a.seeds)]
-    with ProcessPoolExecutor(a.workers) as pool:
+    with ProcessPoolExecutor(a.workers, mp_context=get_context("spawn")) as pool:
         rows = list(pool.map(_one, jobs))
     table = {}
     for sc in a.scenarios.split(","):
         r = [x for x in rows if x["scenario"] == sc]
-        col = lambda k: np.array([x[k] for x in r], dtype=float)  # noqa: E731
+
+        def col(k: str, r: list[dict] = r) -> np.ndarray:
+            return np.array([x[k] for x in r], dtype=float)
+
         table[sc] = {
             "runs": len(r),
             "silent_breach_days_total": int(col("silent_breach_days").sum()),

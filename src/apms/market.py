@@ -95,7 +95,7 @@ class MarketSimulator:
         rf = self.risk_free_rate / TRADING_DAYS
         chols = [
             np.linalg.cholesky(np.outer(v, v) * c / TRADING_DAYS)
-            for v, c in zip(_FACTOR_VOL, _FACTOR_CORR)
+            for v, c in zip(_FACTOR_VOL, _FACTOR_CORR, strict=True)
         ]
         # Student-t innovations rescaled to unit variance -> fat tails.
         t_scale = np.sqrt((self.t_dof - 2) / self.t_dof)

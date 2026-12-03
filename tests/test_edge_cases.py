@@ -3,11 +3,16 @@
 import json
 from dataclasses import replace
 
-import numpy as np
 import pytest
 
-from apms.clients import (ClientSpec, amend_for_feasibility, clients_to_json, load_clients,
-                          mandate_for_profile, rebase_mandate)
+from apms.clients import (
+    ClientSpec,
+    amend_for_feasibility,
+    clients_to_json,
+    load_clients,
+    mandate_for_profile,
+    rebase_mandate,
+)
 from apms.domain import AssetClass, MandateError
 from apms.scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
 from apms.universe import DEFAULT_UNIVERSE, ReferenceData

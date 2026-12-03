@@ -19,6 +19,10 @@ class SimConfig:
     turnover_penalty: float = 2.0
     escalation_sla_days: int = 5  # simulated human review desk amends an infeasible mandate after this
     scenario: str = "adversarial"
+    # Ablation switches (all on = the full system). Used by `python -m apms.ablation`.
+    use_signal: bool = True  # ResearchAgent momentum signal (off = prior-only expected returns)
+    use_risk_agent: bool = True  # RiskAgent regime / drawdown cuts (off = fixed vol target)
+    use_vol_target: bool = True  # vol constraint in the optimiser (off = mean-variance on gamma only)
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -3,8 +3,7 @@
 import numpy as np
 import pytest
 
-from apms.agents.compliance import (ComplianceAgent, breach_magnitude, check_orders, check_state,
-                                    improves)
+from apms.agents.compliance import ComplianceAgent, breach_magnitude, check_orders, check_state, improves
 from apms.domain import Order, Side
 from conftest import PRICES, holdings
 

@@ -5,28 +5,44 @@ horizon (504 trading days)**. Its hard guarantee: **no unsuitable trade is ever 
 mandate breach goes unreported**. Every end-of-day breach must be explained by a same-day
 escalation for a mandate that, at that moment, had no compliant portfolio at all.
 
+[![ci](https://github.com/PariGarg10/yubi/actions/workflows/ci.yml/badge.svg)](https://github.com/PariGarg10/yubi/actions/workflows/ci.yml)
+
+Headline numbers, with the command that reproduces each, are in **[RESULTS.md](RESULTS.md)**.
+
 ## Run it (one command)
 
+Linux / macOS:
+
 ```bash
-make run
+./run.sh
 ```
+
+Windows (PowerShell):
+
+```powershell
+.\run.ps1
+```
+
+With `make` installed, `make run` does the same thing. Each script builds the image and runs it; with no Docker, it creates a hash-pinned `.venv` and runs there.
 
 This builds a pinned image (base image pinned by digest, every wheel pinned by hash), then runs all four scenarios on the sample book in `data/clients.json`. Results land in `out/`:
 
 | file | contents |
 |---|---|
-| `out/report.html` | the report: invariant tiles, growth chart against both benchmarks, per-client table |
+| `out/report.html` | the report: invariant tiles, growth chart against both benchmarks, risk-model calibration chart and table, per-client table |
 | `out/summary.json` | machine-readable results for every scenario; `all_invariants_hold` |
 | `out/<scenario>/audit_ledger.jsonl` | hash-chained log of every decision, approval, rejection and fill |
 | `out/<scenario>/client_metrics.csv` | per-client return, volatility, Sharpe, drawdown, turnover, breaches |
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 58-test suite (unit, property-based, edge-case and end-to-end invariant tests; about 2 minutes) with:
+Run the 70-test suite (unit, property-based, edge-case, analytics and end-to-end invariant tests; about 2 minutes; 96% line coverage) with:
 
 ```bash
 make test
 ```
+
+CI (`.github/workflows/ci.yml`) runs `ruff`, the tests with a coverage floor of 90%, the one-command run, and the Docker build and run under a 180-second timeout on every push.
 
 Without Docker (Python 3.12 or 3.13):
 
@@ -50,6 +66,14 @@ docker run --rm -v "$PWD/my:/my" apms:latest python -m apms run --clients /my/cl
 
 ```bash
 make bench                                                                        # 10 unseen seeds x 4 scenarios
+```
+
+```bash
+make ablation                                                                     # switch off one agent at a time
+```
+
+```bash
+make scale                                                                        # 50 vs 500 clients, 1 vs 4 processes
 ```
 
 ```bash
@@ -112,6 +136,16 @@ Both run on the same prices, events and cash flows as the agent system:
 
 Across 10 unseen seeds per scenario (`make bench`), the agents have significantly lower drawdown and volatility than the rules-based portfolio (lower drawdown in 39 of 40 runs, lower volatility in 40 of 40; Wilcoxon p≤0.004 in every scenario), better returns in crash and adversarial scenarios (p<0.05), and a Sharpe ratio that is not significantly different.
 
+Lower risk is partly just holding less risk, so the report also scales the rules-based portfolio with cash to the agents' realised volatility (**risk-matched**). At equal risk, in the crash scenario, the agents still have a lower drawdown (8.4% vs 9.4%) and higher CAGR (13.7% vs 10.7%); 44 of 50 clients have a lower drawdown.
+
+### Quantitative checks
+
+- **Risk-model calibration:** every day the system records each client's ex-ante volatility and a Student-t VaR, then scores them against the next day's return. The std of the standardised return is 0.96–1.04 (1 is perfect), and VaR99 passes the Kupiec test for 50 of 50 clients in every scenario.
+- **Ablation** (`make ablation`): the RiskAgent and the vol target each reduce crash drawdown significantly. The momentum signal adds nothing; this is reported, not tuned away.
+- **Scale** (`make scale`): 500 clients × 504 days run in 46 s on 4 processes (3.8× faster than one), with results bit-identical to a single process.
+
+Full tables are in [RESULTS.md](RESULTS.md).
+
 ### Scenarios (`scenarios.py`)
 
 | scenario | what it does |
@@ -134,7 +168,13 @@ src/apms/
   agents/            research, risk, portfolio_manager, compliance, execution
   orchestrator.py    daily loop, escalation and review desk, both benchmarks
   ledger.py          hash-chained audit ledger
-  metrics.py, runner.py, report.py, cli.py, bench.py
+  metrics.py         returns, Sharpe CI, Kupiec test, risk calibration, risk-matched benchmark
+  runner.py          single-process and sharded runs, per-client and aggregate metrics
+  report.py, cli.py  HTML report and command line
+  bench.py           multi-seed benchmark with paired Wilcoxon tests
+  ablation.py        one-agent-off study
+  scale.py           measured throughput and sharding check
 tests/               unit, property-based (Hypothesis), edge-case and end-to-end invariant tests
 data/                sample evaluation book (50 clients), universe, prices
+run.sh, run.ps1      one-command entry points (Linux/macOS, Windows)
 ```

@@ -7,11 +7,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .clients import ClientSpec, generate_clients, load_clients
+from .clients import generate_clients, load_clients
 from .config import SimConfig
-from .domain import Instrument
 from .market import MarketSimulator, load_prices_csv
-from .metrics import sharpe_ci, summarise, twr_returns
+from .metrics import risk_calibration, risk_matched, sharpe_ci, summarise, twr_returns
 from .orchestrator import Orchestrator, RunResult
 from .scenarios import build_scenario
 from .universe import DEFAULT_UNIVERSE, ReferenceData, load_universe
@@ -19,27 +18,50 @@ from .universe import DEFAULT_UNIVERSE, ReferenceData, load_universe
 
 def run(cfg: SimConfig, clients_path: str | Path | None = None, universe_path: str | Path | None = None,
         prices_path: str | Path | None = None) -> RunResult:
+    cfg, instruments, clients, market, scenario = prepare(cfg, clients_path, universe_path, prices_path)
+    return Orchestrator(cfg, ReferenceData(instruments), clients, market, scenario).run()
+
+
+def prepare(cfg: SimConfig, clients_path=None, universe_path=None, prices_path=None):
+    """Build every input of a run once: config, instruments, clients, market path, scenario."""
     seeds = np.random.SeedSequence(cfg.seed).spawn(3)
     rng_clients, rng_scenario, rng_market = (np.random.default_rng(s) for s in seeds)
-    instruments: tuple[Instrument, ...] = load_universe(universe_path) if universe_path else DEFAULT_UNIVERSE
+    instruments = load_universe(universe_path) if universe_path else DEFAULT_UNIVERSE
     ref = ReferenceData(instruments)
-    clients: list[ClientSpec] = (load_clients(clients_path) if clients_path
-                                 else generate_clients(cfg.n_clients, rng_clients))
+    clients = load_clients(clients_path) if clients_path else generate_clients(cfg.n_clients, rng_clients)
     if prices_path:
         market = load_prices_csv(prices_path, ref.tickers, None)
         cfg = replace(cfg, n_days=market.n_days)
     scenario = build_scenario(cfg.scenario, clients, ref, cfg.n_days, rng_scenario)
     if prices_path:
-        # Loaded prices cannot be regime-forced; price shocks are applied on top.
         for day, shocks in scenario.price_shocks.items():
-            for idx, s in shocks.items():
-                market.prices[market.burn_in + day:, idx] *= 1 + s
+            for idx, sh in shocks.items():
+                market.prices[market.burn_in + day:, idx] *= 1 + sh
         scenario.forced_regimes.clear()
     else:
-        sim = MarketSimulator(instruments, cfg.risk_free_rate, forced_regimes=scenario.forced_regimes,
-                              price_shocks=scenario.price_shocks)
-        market = sim.generate(cfg.n_days, cfg.burn_in_days, rng_market)
-    return Orchestrator(cfg, ref, clients, market, scenario).run()
+        market = MarketSimulator(instruments, cfg.risk_free_rate, forced_regimes=scenario.forced_regimes,
+                                 price_shocks=scenario.price_shocks).generate(cfg.n_days, cfg.burn_in_days,
+                                                                              rng_market)
+    return cfg, instruments, clients, market, scenario
+
+
+def _run_shard(job) -> RunResult:
+    cfg, instruments, clients, market, scenario = job
+    return Orchestrator(cfg, ReferenceData(instruments), clients, market, scenario).run()
+
+
+def run_sharded(cfg: SimConfig, workers: int, clients_path=None) -> list[RunResult]:
+    """Run the book split across processes. Accounts only share read-only inputs (prices,
+    reference events, forecasts), so each shard is an independent orchestrator with its
+    own compliance gate and ledger; results are identical to a single-process run."""
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+
+    cfg, instruments, clients, market, scenario = prepare(cfg, clients_path)
+    shards = [clients[k::workers] for k in range(workers)]
+    jobs = [(cfg, instruments, sh, market, scenario) for sh in shards if sh]
+    with ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
+        return list(pool.map(_run_shard, jobs))
 
 
 def client_metrics(res: RunResult) -> list[dict]:
@@ -51,6 +73,8 @@ def client_metrics(res: RunResult) -> list[dict]:
         rb = twr_returns(np.array(b.bench_nav), flows, b.spec.initial_capital)
         rr = twr_returns(np.array(b.rb_nav), np.array(b.rb_flows), b.spec.initial_capital)
         s, sb, sr = summarise(r, rf), summarise(rb, rf), summarise(rr, rf)
+        rm = risk_matched(rr, s["volatility"], rf)
+        sm = summarise(rm, rf)
         rows.append({
             "client_id": b.spec.client_id,
             "initial_profile": b.spec.mandate.risk_profile,
@@ -67,11 +91,15 @@ def client_metrics(res: RunResult) -> list[dict]:
             "rules_cagr": sr["cagr"], "rules_volatility": sr["volatility"],
             "rules_sharpe": sr["sharpe"], "rules_max_drawdown": sr["max_drawdown"],
             "rules_breach_days": b.rb_breach_days,
+            "matched_cagr": sm["cagr"], "matched_max_drawdown": sm["max_drawdown"],
+            "calmar": s["cagr"] / s["max_drawdown"] if s["max_drawdown"] > 0 else 0.0,
+            "rules_calmar": sr["cagr"] / sr["max_drawdown"] if sr["max_drawdown"] > 0 else 0.0,
             "rebalances": b.rebalances, "cures": b.cures, "escalations": b.escalations,
             "turnover": b.turnover, "costs": round(b.costs, 2),
             "breach_days": b.breach_days, "bench_breach_days": b.bench_breach_days,
             "_index": s["index"], "_bench_index": sb["index"], "_rules_index": sr["index"],
-            "_r": r, "_rb": rb, "_rr": rr,
+            "_r": r, "_rb": rb, "_rr": rr, "_rm": rm, "_pred": np.array(b.pred_sigma),
+            "_q": np.array(b.pred_q), "_mu": np.array(b.pred_mu),
         })
     return rows
 
@@ -81,6 +109,8 @@ def aggregate(res: RunResult, rows: list[dict]) -> dict:
     r = np.mean([x["_r"] for x in rows], axis=0)  # equal-weight composite of client books
     rb = np.mean([x["_rb"] for x in rows], axis=0)
     rr = np.mean([x["_rr"] for x in rows], axis=0)
+    rm = np.mean([x["_rm"] for x in rows], axis=0)
+    sm = summarise(rm, rf)
     s, sb, sr = summarise(r, rf), summarise(rb, rf), summarise(rr, rf)
     lo, hi = sharpe_ci(r, rf, seed=res.config.seed)
     vol_ok = sum(1 for x in rows if x["volatility"] <= x["target_vol"] * 1.10)
@@ -91,6 +121,16 @@ def aggregate(res: RunResult, rows: list[dict]) -> dict:
         "rules_benchmark": {k: v for k, v in sr.items() if k != "index"},
         "median_rules_sharpe": float(np.median([x["rules_sharpe"] for x in rows])),
         "median_rules_mdd": float(np.median([x["rules_max_drawdown"] for x in rows])),
+        "rules_benchmark_risk_matched": {k: v for k, v in sm.items() if k != "index"},
+        "clients_lower_mdd_than_risk_matched_rules": sum(
+            1 for x in rows if x["max_drawdown"] < x["matched_max_drawdown"]),
+        "clients_higher_cagr_than_risk_matched_rules": sum(
+            1 for x in rows if x["cagr"] > x["matched_cagr"]),
+        "median_calmar": float(np.median([x["calmar"] for x in rows])),
+        "median_rules_calmar": float(np.median([x["rules_calmar"] for x in rows])),
+        "risk_calibration": risk_calibration([x["_pred"] for x in rows], [x["_r"] for x in rows],
+                                             quantiles=[x["_q"] for x in rows],
+                                             means=[x["_mu"] for x in rows]),
         "rules_clients_within_110pct_vol_target": sum(
             1 for x in rows if x["rules_volatility"] <= x["target_vol"] * 1.10),
         "clients_lower_mdd_than_rules": sum(1 for x in rows if x["max_drawdown"] < x["rules_max_drawdown"]),

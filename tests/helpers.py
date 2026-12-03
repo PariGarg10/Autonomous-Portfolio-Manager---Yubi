@@ -42,6 +42,6 @@ def assert_hard_invariants(res):
             assert e["day"] in esc.get(e["client"], []), e
     for client, days in esc.items():
         streak = 1
-        for a, b in zip(days, days[1:]):
+        for a, b in zip(days[:-1], days[1:], strict=True):
             streak = streak + 1 if b == a + 1 and a not in amended.get(client, ()) else 1
             assert streak <= res.config.escalation_sla_days, (client, days)

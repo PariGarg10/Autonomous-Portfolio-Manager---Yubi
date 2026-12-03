@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import secrets
 import time
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -51,6 +52,10 @@ from .universe import ReferenceData
 MAX_WITHDRAWAL_FRACTION = 0.95
 
 
+def _pct_ms(xs: list[float], q: float) -> float:
+    return float(np.percentile(xs, q) * 1e3) if xs else 0.0
+
+
 @dataclass
 class ClientBook:
     spec: ClientSpec
@@ -59,6 +64,9 @@ class ClientBook:
     stagger: int
     target: np.ndarray | None = None
     nav_end: list[float] = field(default_factory=list)
+    pred_sigma: list[float] = field(default_factory=list)  # ex-ante daily vol of end-of-day holdings
+    pred_q: list[tuple[float, float]] = field(default_factory=list)  # VaR95 / VaR99 multipliers of sigma
+    pred_mu: list[float] = field(default_factory=list)  # ex-ante expected daily return of tonight's holdings
     flows: list[float] = field(default_factory=list)
     rebalances: int = 0
     cures: int = 0
@@ -113,8 +121,9 @@ class Orchestrator:
         self.compliance = ComplianceAgent(ref, key)
         self.rb_compliance = ComplianceAgent(ref, secrets.token_bytes(32))  # benchmark's own gate
         self.execution = ExecutionAgent(ref, key)
-        self.research = ResearchAgent(config.risk_free_rate)
-        self.risk = RiskAgent()
+        self.research = ResearchAgent(config.risk_free_rate,
+                                      signal_weight=0.2 if config.use_signal else 0.0)
+        self.risk = RiskAgent(enabled=config.use_risk_agent)
         self.pm = PortfolioManagerAgent(ref, config.risk_free_rate, config.compliance_buffer,
                                         config.cash_buffer, config.turnover_penalty)
         self.ledger = AuditLedger()
@@ -122,12 +131,13 @@ class Orchestrator:
         self.rejected: list[str] = []
         self.independent_unsuitable_trades = 0
         self.unapproved_bookings = 0
+        self._q_cache: dict[float, tuple[float, float]] = {}
         self.decision_latency: list[float] = []  # seconds per rebalance decision (PM + compliance + booking)
         self._onboard(clients)
 
     # ------------------------------------------------------------------ setup
     def _onboard(self, clients: list[ClientSpec]) -> None:
-        for k, spec in enumerate(clients):
+        for spec in clients:
             cons = build_constraints(spec.mandate, self.ref, 0.0, 0.0)
             if solve_feasible(cons, self.ref.ratings) is None:
                 self.rejected.append(spec.client_id)
@@ -135,7 +145,10 @@ class Orchestrator:
                                    reason="mandate infeasible with current universe")
                 continue
             acct = Account(spec.client_id, np.zeros(self.ref.n), float(spec.initial_capital))
-            book = ClientBook(spec, spec.mandate, acct, stagger=k % self.cfg.rebalance_interval)
+            # Review day from the client id, not list position: a client gets the same schedule
+            # however the book is sharded across processes.
+            stagger = zlib.crc32(spec.client_id.encode()) % self.cfg.rebalance_interval
+            book = ClientBook(spec, spec.mandate, acct, stagger=stagger)
             book.bench_units = np.zeros(self.ref.n)
             book.bench_cash = float(spec.initial_capital)
             book.bench_policy, book.bench_policy_cash = self._model_portfolio(spec.mandate)
@@ -181,6 +194,12 @@ class Orchestrator:
                            class_bands={c.value: [list(old.class_bands[c]), list(new.class_bands[c])]
                                         for c in new.class_bands if old.class_bands[c] != new.class_bands[c]})
 
+    def _var_q(self, fc) -> tuple[float, float]:
+        key = round(fc.tail_dof, 6)
+        if key not in self._q_cache:
+            self._q_cache[key] = (fc.var_multiplier(0.95), fc.var_multiplier(0.99))
+        return self._q_cache[key]
+
     def _model_portfolio(self, m: Mandate) -> tuple[np.ndarray, float]:
         """Naive static benchmark: band mid-points, equal split, inception eligibility."""
         w = np.zeros(self.ref.n)
@@ -222,10 +241,11 @@ class Orchestrator:
                 self.ledger.append(t, "REGIME", None, stressed=self.risk.market_stressed)
             forecast: list[Forecast] = []
 
-            def get_forecast() -> Forecast:
-                if not forecast:
-                    forecast.append(self.research.forecast(self.feed.history()))
-                return forecast[0]
+            def get_forecast(cache: list[Forecast] = forecast) -> Forecast:
+                # Lazy: compute today's forecast only if some client rebalances.
+                if not cache:
+                    cache.append(self.research.forecast(self.feed.history()))
+                return cache[0]
 
             for b in self.books:
                 acct = b.account
@@ -258,7 +278,7 @@ class Orchestrator:
                     reasons.append("mandate_change")
                 if ref_changed:
                     reasons.append("reference_change")
-                if risk_flip or regime_flip:
+                if (risk_flip or regime_flip) and self.cfg.use_risk_agent:
                     reasons.append("risk_state")
                 if b.target is not None and nav_now > 0:
                     w, _, _ = portfolio_weights(acct.units, acct.cash, prices)
@@ -276,6 +296,15 @@ class Orchestrator:
                         b.silent_breach_days += 1
                     self.ledger.append(t, "EOD_BREACH", b.spec.client_id, violations=[str(v) for v in eod])
                 b.nav_end.append(nav(acct.units, acct.cash, prices))
+                # Risk-model calibration: predicted next-day vol of what is held tonight.
+                w_eod, _, nav_eod = portfolio_weights(acct.units, acct.cash, prices)
+                fc_today = get_forecast()
+                cov = fc_today.cov
+                b.pred_q.append(self._var_q(fc_today))
+                b.pred_mu.append(float((w_eod @ fc_today.mu + (1 - w_eod.sum()) * self.cfg.risk_free_rate)
+                                       / TRADING_DAYS) if nav_eod > 0 else 0.0)
+                b.pred_sigma.append(float(np.sqrt(max(w_eod @ cov @ w_eod, 0.0) / TRADING_DAYS))
+                                    if nav_eod > 0 else 0.0)
                 b.flows.append(flow)
                 self._benchmark_step(t, b, prices, flow)
                 self._rules_benchmark_step(t, b, prices, frac,
@@ -298,7 +327,7 @@ class Orchestrator:
         if exceptions and t > 0:
             b.cures += 1
             self.ledger.append(t, "PASSIVE_EXCEPTION", cid, violations=[str(v) for v in exceptions])
-        vol_cap = self.risk.vol_budget(cid, m)
+        vol_cap = self.risk.vol_budget(cid, m) if self.cfg.use_vol_target else None
         min_trade = max(50.0, 5e-4 * max(nav_now, 0.0))
         fc = get_forecast()
         for cand in self.pm.candidates(m, fc, w_now, c_now if nav_now > 0 else 1.0, vol_cap):
@@ -448,8 +477,8 @@ class Orchestrator:
             "rules_benchmark_eod_breach_days": sum(b.rb_breach_days for b in books),
             "rules_benchmark_escalation_days": sum(b.rb_escalation_days for b in books),
             "runtime_seconds": elapsed,
-            "decision_latency_ms_p50": float(np.percentile(self.decision_latency, 50) * 1e3) if self.decision_latency else 0.0,
-            "decision_latency_ms_p99": float(np.percentile(self.decision_latency, 99) * 1e3) if self.decision_latency else 0.0,
+            "decision_latency_ms_p50": _pct_ms(self.decision_latency, 50),
+            "decision_latency_ms_p99": _pct_ms(self.decision_latency, 99),
             "decisions": len(self.decision_latency),
             "ledger_entries": len(self.ledger.entries) + 1,
         }

@@ -1,7 +1,8 @@
-__pycache__/
-*.pyc
-.pytest_cache/
-.hypothesis/
-out/
-.venv/
 *.egg-info/
+*.pyc
+.coverage
+.hypothesis/
+.pytest_cache/
+.venv/
+__pycache__/
+out/

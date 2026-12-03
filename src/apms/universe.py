@@ -92,8 +92,8 @@ class ReferenceData:
 
     def snapshot(self) -> dict:
         return {
-            "ratings": {t: int(r) for t, r in zip(self.tickers, self.ratings)},
-            "restricted": [t for t, r in zip(self.tickers, self.restricted) if r],
+            "ratings": {t: int(r) for t, r in zip(self.tickers, self.ratings, strict=True)},
+            "restricted": [t for t, r in zip(self.tickers, self.restricted, strict=True) if r],
         }
 
 

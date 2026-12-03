@@ -1,5 +1,7 @@
 """Execution can only book what compliance signed, and booking conserves value."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -8,7 +10,6 @@ from apms.agents.execution import Account, ExecutionAgent, UnauthorisedTradeErro
 from apms.domain import Order, Side
 from apms.transition import apply_batch, nav
 from conftest import PRICES, holdings
-from dataclasses import replace
 
 
 def setup(ref, balanced):
