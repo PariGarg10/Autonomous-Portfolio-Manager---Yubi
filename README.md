@@ -11,17 +11,22 @@ escalation for a mandate that, at that moment, had no compliant portfolio at all
 make run
 ```
 
-This builds a pinned image (base image pinned by digest, every wheel pinned by hash), runs the 57-test suite,
-then runs all four scenarios on the sample book in `data/clients.json`. Results land in `out/`:
+This builds a pinned image (base image pinned by digest, every wheel pinned by hash), then runs all four scenarios on the sample book in `data/clients.json`. Results land in `out/`:
 
 | file | contents |
 |---|---|
-| `out/report.html` | the report: invariant tiles, growth chart against the benchmark, per-client table |
+| `out/report.html` | the report: invariant tiles, growth chart against both benchmarks, per-client table |
 | `out/summary.json` | machine-readable results for every scenario; `all_invariants_hold` |
 | `out/<scenario>/audit_ledger.jsonl` | hash-chained log of every decision, approval, rejection and fill |
 | `out/<scenario>/client_metrics.csv` | per-client return, volatility, Sharpe, drawdown, turnover, breaches |
 
-Total time is about 2 minutes on 4 cores (about 20s build, 80s tests, 13s for the simulations). The exit code is non-zero if any invariant fails.
+Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
+
+Run the 58-test suite (unit, property-based, edge-case and end-to-end invariant tests; about 2 minutes) with:
+
+```bash
+make test
+```
 
 Without Docker (Python 3.12 or 3.13):
 
@@ -96,6 +101,17 @@ Holdings: no instrument rated above the client's maximum; nothing on the restric
 NAV-weighted risk-score ceiling; no shorts; no negative cash. Trades: no buys of ineligible instruments; no
 oversells; no wash or duplicate orders; quantities must be finite and positive.
 
+### Benchmarks
+
+Both run on the same prices, events and cash flows as the agent system:
+
+| benchmark | what it is | what the comparison shows |
+|---|---|---|
+| **Rules-based model portfolio** (the fair one) | A fixed mix (each asset class at the middle of its band, split equally across eligible instruments), moved to the closest portfolio that obeys every rule, rebalanced quarterly and whenever a rule breaks, every batch through the same compliance gate. | The value added by the Research, Risk and Portfolio Manager agents, since both follow the same rules. |
+| **Static portfolio (ignores rules)** | The same mix chosen once at inception, rebalanced quarterly, never checked. | What happens without a compliance layer: 11,000–20,000 breach-days per run. |
+
+Across 10 unseen seeds per scenario (`make bench`), the agents have significantly lower drawdown and volatility than the rules-based portfolio (lower drawdown in 39 of 40 runs, lower volatility in 40 of 40; Wilcoxon p≤0.004 in every scenario), better returns in crash and adversarial scenarios (p<0.05), and a Sharpe ratio that is not significantly different.
+
 ### Scenarios (`scenarios.py`)
 
 | scenario | what it does |
@@ -116,7 +132,7 @@ src/apms/
   transition.py      the single pure state-transition function (shared by Compliance and Execution)
   optim.py           mandate -> linear constraints; SLSQP / HiGHS solvers; least-violation LP
   agents/            research, risk, portfolio_manager, compliance, execution
-  orchestrator.py    daily loop, escalation and review desk, static benchmark
+  orchestrator.py    daily loop, escalation and review desk, both benchmarks
   ledger.py          hash-chained audit ledger
   metrics.py, runner.py, report.py, cli.py, bench.py
 tests/               unit, property-based (Hypothesis), edge-case and end-to-end invariant tests

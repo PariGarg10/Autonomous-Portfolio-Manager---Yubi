@@ -31,11 +31,30 @@ def _one(args: tuple[str, int, int]) -> dict:
         "bench_breach_days": s["benchmark_eod_breach_days"],
         "sharpe": agg["composite"]["sharpe"], "bench_sharpe": agg["benchmark"]["sharpe"],
         "mdd": agg["composite"]["max_drawdown"], "bench_mdd": agg["benchmark"]["max_drawdown"],
+        "rules_sharpe": agg["rules_benchmark"]["sharpe"], "rules_mdd": agg["rules_benchmark"]["max_drawdown"],
+        "rules_vol": agg["rules_benchmark"]["volatility"], "vol": agg["composite"]["volatility"],
+        "rules_cagr": agg["rules_benchmark"]["cagr"],
+        "rules_breach_days": s["rules_benchmark_eod_breach_days"],
         "cagr": agg["composite"]["cagr"], "vol_ok": agg["clients_within_110pct_vol_target"],
         "runtime_s": s["runtime_seconds"], "p50_ms": s["decision_latency_ms_p50"],
         "p99_ms": s["decision_latency_ms_p99"], "decisions": s["decisions"],
         "cost_bps_of_aum": s["transaction_costs"] / sum(b.spec.initial_capital for b in res.books) * 1e4,
     }
+
+
+def _paired(col, *names) -> dict:
+    """Agents vs rules-based benchmark on the same seeds: medians, win count, Wilcoxon p-value."""
+    from scipy.stats import wilcoxon
+
+    out = {}
+    for a, b in zip(names[::2], names[1::2]):
+        x, y = col(a), col(b)
+        d = x - y
+        p = float(wilcoxon(x, y).pvalue) if np.any(d != 0) and len(d) >= 6 else 1.0
+        out[a] = {"agents_median": float(np.median(x)), "rules_median": float(np.median(y)),
+                  "median_difference": float(np.median(d)),
+                  "agents_higher_runs": int((d > 0).sum()), "runs": len(d), "wilcoxon_p": p}
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
             "bench_mdd_median": float(np.median(col("bench_mdd"))),
             "mdd_below_bench_runs": int((col("mdd") < col("bench_mdd")).sum()),
             "cagr_median": float(np.median(col("cagr"))),
+            "vs_rules_based": _paired(col, "sharpe", "rules_sharpe", "mdd", "rules_mdd", "vol", "rules_vol",
+                                      "cagr", "rules_cagr"),
+            "rules_breach_days_mean": float(col("rules_breach_days").mean()),
             "clients_within_vol_target_median": float(np.median(col("vol_ok"))),
             "decision_latency_ms_p50_median": float(np.median(col("p50_ms"))),
             "decision_latency_ms_p99_max": float(col("p99_ms").max()),

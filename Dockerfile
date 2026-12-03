@@ -21,5 +21,6 @@ COPY data ./data
 RUN useradd --create-home --uid 10001 apms && mkdir -p /app/out && chown -R apms /app
 USER apms
 
-# Default: test suite, then every scenario on the sample book; non-zero exit if any invariant fails.
-CMD ["sh", "-c", "python -m pytest -q && python -m apms run-all --clients data/clients.json --out out"]
+# Default: every scenario on the sample book; non-zero exit if any invariant fails.
+# The test suite runs separately (`make test`) so the one-command run stays well inside 3 minutes.
+CMD ["python", "-m", "apms", "run-all", "--clients", "data/clients.json", "--out", "out"]

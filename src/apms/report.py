@@ -51,6 +51,7 @@ def write_run(res: RunResult, out: Path) -> dict:
     (out / "summary.json").write_text(json.dumps(summary, indent=2, default=_num))
     summary["_index"] = [float(x) for x in agg["_index"]]
     summary["_bench_index"] = [float(x) for x in agg["_bench_index"]]
+    summary["_rules_index"] = [float(x) for x in agg["_rules_index"]]
     summary["_regimes"] = [int(x) for x in res.regimes]
     summary["_rows"] = public_rows
     return summary
@@ -59,7 +60,8 @@ def write_run(res: RunResult, out: Path) -> dict:
 # ------------------------------------------------------------------- HTML
 
 def _line_chart(series: dict[str, list[float]], regimes: list[int], w: int = 760, h: int = 240) -> str:
-    colors = {"Agent system": "#2563eb", "Static model portfolio": "#9ca3af"}
+    colors = {"Agent system": "#2563eb", "Rules-based model portfolio": "#16a34a",
+              "Static portfolio (ignores rules)": "#9ca3af"}
     allv = np.concatenate([np.asarray(v) for v in series.values()])
     lo, hi = float(allv.min()), float(allv.max())
     pad = (hi - lo) * 0.08 or 0.01
@@ -107,30 +109,38 @@ def write_html(summaries: list[dict], path: Path) -> None:
     sections = []
     for s in summaries:
         inv, ops, perf = s["invariants"], s["operations"], s["performance"]
-        comp, bench = perf["composite"], perf["benchmark"]
+        comp, bench, rules = perf["composite"], perf["benchmark"], perf["rules_benchmark"]
         ok = inv["silent_breach_days"] == 0 and inv["unsuitable_trades"] == 0 and inv["ledger_chain_valid"]
         tiles = [
             ("Silent breach-days", inv["silent_breach_days"], ok),
             ("Unsuitable trades", inv["unsuitable_trades"], inv["unsuitable_trades"] == 0),
             ("Escalated (infeasible) days", ops["escalations"], None),
             ("Exceptions auto-cured", ops["passive_exceptions_cured"], None),
-            ("Benchmark breach-days", ops["benchmark_eod_breach_days"], None),
-            ("Composite Sharpe", f'{comp["sharpe"]:.2f} vs {bench["sharpe"]:.2f}', None),
-            ("Composite max DD", f'{_pct(comp["max_drawdown"])} vs {_pct(bench["max_drawdown"])}', None),
+            ("Breach-days: rules-based / ignores-rules",
+             f'{ops["rules_benchmark_eod_breach_days"]} / {ops["benchmark_eod_breach_days"]}', None),
+            ("Sharpe: agents / rules-based", f'{comp["sharpe"]:.2f} / {rules["sharpe"]:.2f}', None),
+            ("Max drawdown: agents / rules-based",
+             f'{_pct(comp["max_drawdown"])} / {_pct(rules["max_drawdown"])}', None),
+            ("Volatility: agents / rules-based",
+             f'{_pct(comp["volatility"])} / {_pct(rules["volatility"])}', None),
+            ("Clients with lower drawdown than rules-based",
+             f'{perf["clients_lower_mdd_than_rules"]} / {len(s["_rows"])}', None),
             ("Runtime", f'{ops["runtime_seconds"]:.1f}s', None),
         ]
         tile_html = "".join(
             f'<div class="tile {"good" if g is True else "bad" if g is False else ""}">'
             f'<div class="v">{html.escape(str(v))}</div><div class="l">{html.escape(lbl)}</div></div>'
             for lbl, v, g in tiles)
-        chart = _line_chart({"Agent system": s["_index"], "Static model portfolio": s["_bench_index"]},
-                            s["_regimes"])
+        chart = _line_chart({"Static portfolio (ignores rules)": s["_bench_index"],
+                             "Rules-based model portfolio": s["_rules_index"],
+                             "Agent system": s["_index"]}, s["_regimes"])
         rows = sorted(s["_rows"], key=lambda r: r["client_id"])
         trs = "".join(
             f'<tr><td>{r["client_id"]}</td><td>{r["initial_profile"]}→{r["final_profile"]}</td>'
             f'<td>{html.escape(r["excluded_sectors"] or "–")}</td><td>{r["final_nav"]:,.0f}</td>'
             f'<td>{_pct(r["cagr"])}</td><td>{_pct(r["volatility"])} / {_pct(r["target_vol"])}</td>'
-            f'<td>{r["sharpe"]:.2f}</td><td>{_pct(r["max_drawdown"])}</td><td>{r["bench_sharpe"]:.2f}</td>'
+            f'<td>{r["sharpe"]:.2f}</td><td>{_pct(r["max_drawdown"])}</td><td>{r["rules_sharpe"]:.2f}</td>'
+            f'<td>{_pct(r["rules_max_drawdown"])}</td>'
             f'<td>{r["rebalances"]}</td><td>{r["cures"]}</td><td>{r["escalations"]}</td>'
             f'<td class="{"bad" if r["breach_days"] else ""}">{r["breach_days"]}</td>'
             f'<td>{r["bench_breach_days"]}</td></tr>'
@@ -144,13 +154,14 @@ def write_html(summaries: list[dict], path: Path) -> None:
   <div class="tiles">{tile_html}</div>
   <h3>Composite growth of 1 (equal-weight across clients, flows removed)</h3>
   <div class="legend"><span class="sw" style="background:#2563eb"></span>Agent system
-  <span class="sw" style="background:#9ca3af"></span>Static model portfolio
+  <span class="sw" style="background:#16a34a"></span>Rules-based model portfolio
+  <span class="sw" style="background:#9ca3af"></span>Static portfolio (ignores rules)
   <span class="sw" style="background:#fde2e2"></span>Stress regime</div>
   {chart}
   <details><summary>Per-client results ({len(rows)} clients)</summary>
   <table><thead><tr><th>Client</th><th>Profile</th><th>Exclusions</th><th>Final NAV</th><th>CAGR</th>
-  <th>Vol / target</th><th>Sharpe</th><th>Max DD</th><th>Bench Sharpe</th><th>Rebal.</th><th>Cures</th>
-  <th>Escal.</th><th>Breach days</th><th>Bench breach days</th></tr></thead><tbody>{trs}</tbody></table>
+  <th>Vol / target</th><th>Sharpe</th><th>Max DD</th><th>Rules-based Sharpe</th><th>Rules-based max DD</th><th>Rebal.</th><th>Cures</th>
+  <th>Escal.</th><th>Breach days</th><th>Ignores-rules breach days</th></tr></thead><tbody>{trs}</tbody></table>
   </details>
 </section>""")
     doc = f"""<!DOCTYPE html>
@@ -172,8 +183,11 @@ td.bad{{color:#b91c1c;font-weight:600}} summary{{cursor:pointer;margin-top:12px}
 <h1>Autonomous Portfolio Management System: Run Report</h1>
 <p class="muted">Multi-agent system (Research, Risk, Portfolio Manager, Compliance, Execution) managing 50 client
 mandates over a two-year simulated horizon. "Silent breach-days" counts end-of-day mandate violations that were not
-escalated as infeasible; it must be zero. The static model portfolio is the benchmark: fixed policy weights,
-rebalanced quarterly, no agent stack.</p>
+escalated as infeasible; it must be zero. Two benchmarks share the same prices, events and cash flows.
+The <b>rules-based model portfolio</b> is the fair one: a fixed mix that obeys every rule through the same compliance
+gate, reacts to every event and is rebalanced quarterly, but has no research, risk or optimiser agents. The gap
+between it and the agent system is the value those agents add. The <b>static portfolio</b> picks the same mix once
+and never checks the rules, showing what happens without a compliance layer.</p>
 {"".join(sections)}
 </body></html>"""
     path.write_text(doc)

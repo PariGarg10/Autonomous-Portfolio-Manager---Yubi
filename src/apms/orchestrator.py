@@ -13,8 +13,16 @@ Daily cycle (all trades execute at today's close):
   6. End of day: ComplianceAgent independently re-audits every account. Any
      violation here is a *breach* (the headline metric that must be zero).
 
-A static "model portfolio" benchmark runs side by side on the same prices and
-flows, without the agent stack, so the value of the system can be measured.
+Two benchmarks run side by side on the same prices, events and flows:
+
+* rules-based model portfolio ("rb_"): a fixed mix (class band mid-points split
+  equally across eligible instruments), projected into the mandate, rebalanced
+  quarterly and whenever a rule is broken, every batch through compliance.
+  It follows every rule but has no research, risk or optimiser agent, so
+  agent-system vs rules-based isolates the value of those agents.
+* static model portfolio ("bench_"): the same fixed mix chosen once at
+  inception, rebalanced quarterly, never checked against the rules. It shows what
+  happens without a compliance layer at all.
 """
 
 from __future__ import annotations
@@ -35,7 +43,7 @@ from .config import SimConfig
 from .domain import INVESTABLE_CLASSES, Mandate, Side
 from .ledger import AuditLedger
 from .market import TRADING_DAYS, MarketFeed, MarketPath
-from .optim import build_constraints, solve_feasible, solve_least_violation
+from .optim import build_constraints, solve_closest, solve_feasible, solve_least_violation
 from .scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
 from .transition import apply_batch, nav
 from .universe import ReferenceData
@@ -71,6 +79,14 @@ class ClientBook:
     bench_policy_cash: float = 0.0
     bench_nav: list[float] = field(default_factory=list)
     bench_breach_days: int = 0
+    # rules-based benchmark
+    rb_units: np.ndarray | None = None
+    rb_cash: float = 0.0
+    rb_nav: list[float] = field(default_factory=list)
+    rb_flows: list[float] = field(default_factory=list)
+    rb_breach_days: int = 0
+    rb_escalation_days: int = 0
+    rb_rebalances: int = 0
 
 
 @dataclass
@@ -95,6 +111,7 @@ class Orchestrator:
         self.feed = MarketFeed(market)
         key = secrets.token_bytes(32)  # shared only by Compliance (sign) and Execution (verify)
         self.compliance = ComplianceAgent(ref, key)
+        self.rb_compliance = ComplianceAgent(ref, secrets.token_bytes(32))  # benchmark's own gate
         self.execution = ExecutionAgent(ref, key)
         self.research = ResearchAgent(config.risk_free_rate)
         self.risk = RiskAgent()
@@ -122,6 +139,8 @@ class Orchestrator:
             book.bench_units = np.zeros(self.ref.n)
             book.bench_cash = float(spec.initial_capital)
             book.bench_policy, book.bench_policy_cash = self._model_portfolio(spec.mandate)
+            book.rb_units = np.zeros(self.ref.n)
+            book.rb_cash = float(spec.initial_capital)
             self.books.append(book)
             self.ledger.append(-1, "ONBOARDED", spec.client_id, capital=spec.initial_capital,
                                profile=spec.mandate.risk_profile,
@@ -214,6 +233,8 @@ class Orchestrator:
                     acct.cash *= 1 + rf_daily
                 if b.bench_cash > 0:
                     b.bench_cash *= 1 + rf_daily
+                if b.rb_cash > 0:
+                    b.rb_cash *= 1 + rf_daily
                 nav_now = nav(acct.units, acct.cash, prices)
                 prev = b.nav_end[-1] if b.nav_end else b.spec.initial_capital
                 risk_flip = self.risk.update_client(b.spec.client_id, nav_now / prev - 1 if prev > 0 else 0.0,
@@ -257,6 +278,8 @@ class Orchestrator:
                 b.nav_end.append(nav(acct.units, acct.cash, prices))
                 b.flows.append(flow)
                 self._benchmark_step(t, b, prices, flow)
+                self._rules_benchmark_step(t, b, prices, frac,
+                                           b.spec.client_id in changed_clients or ref_changed)
 
         elapsed = time.perf_counter() - t0
         stats = self._stats(elapsed)
@@ -359,6 +382,46 @@ class Orchestrator:
             b.bench_breach_days += 1
         b.bench_nav.append(nav(b.bench_units, b.bench_cash, prices))
 
+    def _rules_benchmark_step(self, t, b: ClientBook, prices, frac: float, changed: bool) -> None:
+        """Rules-based model portfolio: same rules and gate as the agents, no intelligence."""
+        m = b.mandate
+        nav_now = nav(b.rb_units, b.rb_cash, prices)
+        flow = max(frac * nav_now, -MAX_WITHDRAWAL_FRACTION * nav_now)
+        exceptions = check_state(b.rb_units, b.rb_cash, prices, m, self.ref)
+        applied = 0.0
+        if t % 63 == 0 or flow or exceptions or changed:
+            policy, policy_cash = self._model_portfolio(m)  # current eligibility
+            p = np.append(policy, policy_cash)
+            booked = False
+            for buf, cbuf in ((self.cfg.compliance_buffer, self.cfg.cash_buffer),
+                              (self.cfg.compliance_buffer / 4, self.cfg.cash_buffer / 2),
+                              (min(0.002, self.cfg.compliance_buffer / 10), 0.001)):
+                x = solve_closest(build_constraints(m, self.ref, buf, cbuf), p)
+                if x is None:
+                    continue
+                orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, flow, 0.0)
+                r = self.rb_compliance.review(b.spec.client_id, t, m, b.rb_units, b.rb_cash, prices,
+                                              orders, flow)
+                if r.approved is not None:
+                    b.rb_units, b.rb_cash = r.approved.expected.units, r.approved.expected.cash
+                    b.rb_rebalances += 1
+                    applied = flow
+                    booked = True
+                    break
+            if not booked and exceptions:
+                b.rb_escalation_days += 1
+                x = solve_least_violation(m, self.ref)
+                if x is not None:
+                    orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, 0.0, 0.0)
+                    r = self.rb_compliance.review(b.spec.client_id, t, m, b.rb_units, b.rb_cash, prices,
+                                                  orders, 0.0, remediation=True)
+                    if r.approved is not None:
+                        b.rb_units, b.rb_cash = r.approved.expected.units, r.approved.expected.cash
+        if check_state(b.rb_units, b.rb_cash, prices, m, self.ref):
+            b.rb_breach_days += 1
+        b.rb_nav.append(nav(b.rb_units, b.rb_cash, prices))
+        b.rb_flows.append(applied)
+
     # ------------------------------------------------------------------ stats
     def _stats(self, elapsed: float) -> dict:
         books = self.books
@@ -382,6 +445,8 @@ class Orchestrator:
             "traded_notional": float(self.execution.notional),
             "transaction_costs": float(self.execution.costs),
             "benchmark_eod_breach_days": sum(b.bench_breach_days for b in books),
+            "rules_benchmark_eod_breach_days": sum(b.rb_breach_days for b in books),
+            "rules_benchmark_escalation_days": sum(b.rb_escalation_days for b in books),
             "runtime_seconds": elapsed,
             "decision_latency_ms_p50": float(np.percentile(self.decision_latency, 50) * 1e3) if self.decision_latency else 0.0,
             "decision_latency_ms_p99": float(np.percentile(self.decision_latency, 99) * 1e3) if self.decision_latency else 0.0,

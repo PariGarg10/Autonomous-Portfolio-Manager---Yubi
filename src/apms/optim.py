@@ -177,3 +177,26 @@ def solve_least_violation(mandate: Mandate, ref: ReferenceData, buffer: float = 
     x[:n][x[:n] < DUST] = 0.0
     x[n] = 1.0 - x[:n].sum()
     return x
+
+
+def solve_closest(cons: Constraints, policy: np.ndarray) -> np.ndarray | None:
+    """LP: the point inside the (buffered) mandate closest in L1 to a policy portfolio.
+
+    Used by the rules-based benchmark: "hold the simple model mix, but only as far as
+    the rules allow". Variables [x (n+1), d (n+1)] with d >= |x - policy|, minimise sum(d).
+    """
+    m = cons.n + 1
+    eye = np.eye(m)
+    a_ub = np.vstack([
+        np.hstack([cons.a_ub, np.zeros((cons.a_ub.shape[0], m))]),
+        np.hstack([eye, -eye]),  # x - d <= p
+        np.hstack([-eye, -eye]),  # -x - d <= -p
+    ])
+    b_ub = np.concatenate([cons.b_ub, policy, -policy])
+    a_eq = np.hstack([np.ones((1, m)), np.zeros((1, m))])
+    cost = np.concatenate([np.zeros(m), np.ones(m)])
+    res = linprog(cost, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=[1.0],
+                  bounds=list(cons.bounds) + [(0.0, None)] * m, method="highs")
+    if res.status != 0:
+        return None
+    return clean(res.x[:m], cons)

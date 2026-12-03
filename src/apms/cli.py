@@ -49,13 +49,13 @@ def _passed(s: dict) -> bool:
 
 def _print(s: dict) -> None:
     inv, ops, perf = s["invariants"], s["operations"], s["performance"]
-    c, b = perf["composite"], perf["benchmark"]
+    c, r = perf["composite"], perf["rules_benchmark"]
     print(f"[{s['scenario']:>11}] {'PASS' if _passed(s) else 'FAIL'}  "
           f"silent_breaches={inv['silent_breach_days']} unsuitable_trades={inv['unsuitable_trades']} "
-          f"escalated_days={ops['escalations']} cured={ops['passive_exceptions_cured']} "
-          f"bench_breaches={ops['benchmark_eod_breach_days']} | "
-          f"Sharpe {c['sharpe']:.2f} (bench {b['sharpe']:.2f}) MDD {c['max_drawdown']:.1%} "
-          f"(bench {b['max_drawdown']:.1%}) | {ops['runtime_seconds']:.1f}s")
+          f"escalated_days={ops['escalations']} cured={ops['passive_exceptions_cured']} | "
+          f"agents vs rules-based: Sharpe {c['sharpe']:.2f}/{r['sharpe']:.2f} "
+          f"MDD {c['max_drawdown']:.1%}/{r['max_drawdown']:.1%} vol {c['volatility']:.1%}/{r['volatility']:.1%} | "
+          f"ignores-rules breaches={ops['benchmark_eod_breach_days']} | {ops['runtime_seconds']:.1f}s")
 
 
 def cmd_run(args, scenarios: list[str]) -> int:

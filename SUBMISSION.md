@@ -17,7 +17,7 @@ Fifty clients each hold an Investment Policy Statement (suitability ceiling, sec
 **Trade-offs:** risk control over alpha (forecasts lean 80% on a prior); targets sit 2pp inside every limit, giving up some return to tolerate drift.
 
 ## 3. User Interface
-`out/report.html`: invariant tiles, growth against the benchmark with stress regimes shaded, per-client table. Every decision is in a hash-chained JSONL ledger.
+`out/report.html`: invariant tiles, growth against both benchmarks, per-client table. Decisions go to a hash-chained ledger.
 
 ## 4. System Architecture & Technical Approach
 - **Formulation:** x=[w, cash], max μᵀw − γ/2·wᵀΣw − κ‖x−x₀‖² subject to sum(x)=1, eligibility bounds, class bands, liquidity, risk score Σrᵢwᵢ ≤ cap (all linear), and the vol budget wᵀΣw ≤ σ² (convex).
@@ -29,19 +29,19 @@ Fifty clients each hold an Investment Policy Statement (suitability ceiling, sec
 
 ## 5. Invariants, Concurrency & Edge Conditions
 **Guaranteed:** no ineligible buy; no shorts or overdraft; approved state equals booked state; every end-of-day breach coincides with a same-day escalation; escalation streaks ≤ the 5-day SLA; the hash chain is intact; replay is deterministic (same seed, same ledger head).
-**Tested (57 tests, including Hypothesis):** each rule at its boundary; forged, replayed or stale batches; value conservation; random forecasts against every profile; 300% deposits; 99% withdrawals; −95% flash crash; sanctions; fallen angels; universe collapse; infeasible overrides; lookahead; ledger tampering; random seeds end to end.
+**Tested (58 tests, including Hypothesis):** each rule at its boundary; forged, replayed or stale batches; value conservation; random forecasts against every profile; 300% deposits; 99% withdrawals; −95% flash crash; sanctions; fallen angels; universe collapse; infeasible overrides; lookahead; ledger tampering; random seeds end to end.
 
 ## 6. Empirical Benchmarks
-4 cores, Python 3.12, 50 clients, 504 days, rf 3.5%, costs 2–50 bps; 10 unseen seeds per scenario (`make bench`).
+4 cores, Python 3.12, 50 clients, 504 days, rf 3.5%, costs 2–50 bps; 10 unseen seeds per scenario (`make bench`). **Fair benchmark:** a rules-based model portfolio (fixed mix, same compliance gate and events, quarterly rebalance, no research, risk or optimiser agents). Agents vs that benchmark, medians, paired Wilcoxon p:
 
-| scenario | silent breaches | unsuitable trades | bench breach-days | DD < bench | Sharpe sys/bench | max DD sys/bench |
-|---|---|---|---|---|---|---|
-| baseline | 0 | 0 | 11,025 | 9/10 | −0.28 / −0.22 | 11.2% / 13.0% |
-| crash | 0 | 0 | 11,074 | 10/10 | −0.57 / −0.60 | 13.8% / 22.0% |
-| adversarial | 0 | 0 | 17,724 | 10/10 | −0.58 / −0.57 | 13.3% / 22.0% |
-| random | 0 | 0 | 19,771 | 10/10 | −0.17 / −0.37 | 12.9% / 20.2% |
+| scenario | max DD | volatility | CAGR | Sharpe |
+|---|---|---|---|---|
+| baseline | 11.2% vs 13.1% (p=.004) | 8.0% vs 11.8% (p=.002) | 0.8% vs 0.6% (n.s.) | n.s. |
+| crash | 13.8% vs 22.3% (p=.002) | 8.4% vs 13.7% (p=.002) | −1.5% vs −5.2% (p=.04) | n.s. |
+| adversarial | 13.3% vs 20.9% (p=.002) | 8.3% vs 12.6% (p=.002) | −1.6% vs −4.5% (p=.02) | n.s. |
+| random | 12.9% vs 20.1% (p=.002) | 8.8% vs 13.5% (p=.002) | 1.5% vs −2.0% (n.s.) | n.s. |
 
-Latency: p50 about 3 ms, worst p99 59 ms per client-decision; 9–15 s per run. In `random`, 2 of 10 seeds made mandates infeasible (9.5 escalated days on average, all bounded and audited). Both strategies show negative Sharpe because several seeds draw long bear regimes (up to 247 stress days). The edge is risk control, not alpha, against a static model portfolio that ignores events.
+All 40 runs: 0 silent breaches, 0 unsuitable trades; the rules-based benchmark also never breaches (a rule-ignoring twin: 11k–20k). Latency: p50 3 ms, p99 ≤ 59 ms. The agents' value: **significantly lower risk** and better crash returns; Sharpe not significantly different. Both Sharpes are negative: several seeds draw long bear regimes.
 
 ## 7. Trade-Off Analysis & Scalability
 - A general NLP solver (SLSQP) gives flexibility at a cost: about 80% of runtime (profiled).
