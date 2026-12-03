@@ -20,6 +20,20 @@ def _num(x):
     return x
 
 
+def invariant_failures(inv: dict) -> list[str]:
+    """Every hard invariant of a run; an empty list means PASS. Used by the CLI exit code and the report."""
+    checks = {
+        "silent breach-days": inv["silent_breach_days"] == 0,
+        "unsuitable trades": inv["unsuitable_trades"] == 0,
+        "unapproved or negative bookings": inv["unapproved_or_negative_bookings"] == 0,
+        "orders above the participation limit": inv.get("participation_breaches", 0) == 0,
+        "mandate escalation streak beyond the SLA":
+            inv.get("max_escalation_streak", 0) <= inv.get("escalation_sla_days", 5),
+        "ledger chain": inv["ledger_chain_valid"],
+    }
+    return [name for name, ok in checks.items() if not ok]
+
+
 def write_run(res: RunResult, out: Path, label: str | None = None) -> dict:
     """Persist one scenario run and return a JSON-safe summary (used by the HTML report)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -40,6 +54,9 @@ def write_run(res: RunResult, out: Path, label: str | None = None) -> dict:
             "eod_breach_days": res.stats["eod_breach_days"],
             "unsuitable_trades": res.stats["unsuitable_trades"],
             "unapproved_or_negative_bookings": res.stats["unapproved_or_negative_bookings"],
+            "participation_breaches": res.stats["participation_breaches"],
+            "max_escalation_streak": res.stats["max_escalation_streak"],
+            "escalation_sla_days": res.stats["escalation_sla_days"],
             "ledger_chain_valid": verify(res.ledger.entries),
             "ledger_head": res.ledger.head,
         },
@@ -142,11 +159,13 @@ def write_html(summaries: list[dict], path: Path) -> None:
     for s in summaries:
         inv, ops, perf = s["invariants"], s["operations"], s["performance"]
         comp, rules = perf["composite"], perf["rules_benchmark"]
-        ok = inv["silent_breach_days"] == 0 and inv["unsuitable_trades"] == 0 and inv["ledger_chain_valid"]
+        ok = not invariant_failures(inv)
+        streak, sla = inv["max_escalation_streak"], inv["escalation_sla_days"]
         tiles = [
-            ("Silent breach-days", inv["silent_breach_days"], ok),
+            ("Silent breach-days", inv["silent_breach_days"], inv["silent_breach_days"] == 0),
             ("Unsuitable trades", inv["unsuitable_trades"], inv["unsuitable_trades"] == 0),
-            ("Escalated (infeasible) days", ops["escalations"], None),
+            ("Longest mandate escalation (days) / SLA", f"{streak} / {sla}", streak <= sla),
+            ("Escalated days (mandate + liquidity)", ops["escalations"], None),
             ("Exceptions auto-cured", ops["passive_exceptions_cured"], None),
             ("Breach-days: rules-based / ignores-rules",
              f'{ops["rules_benchmark_eod_breach_days"]} / {ops["benchmark_eod_breach_days"]}', None),

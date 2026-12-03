@@ -24,3 +24,14 @@ def test_generate_and_run_from_files(tmp_path):
                  "--universe", str(d / "universe.json"), "--prices", str(d / "prices.csv"),
                  "--out", str(tmp_path / "o"), "--workers", "1"])
     assert code == 0
+
+
+def test_invariant_gate_covers_every_hard_rule():
+    from apms.report import invariant_failures
+
+    ok = {"silent_breach_days": 0, "unsuitable_trades": 0, "unapproved_or_negative_bookings": 0,
+          "participation_breaches": 0, "max_escalation_streak": 5, "escalation_sla_days": 5,
+          "ledger_chain_valid": True}
+    assert invariant_failures(ok) == []
+    assert invariant_failures({**ok, "max_escalation_streak": 6}) == ["mandate escalation streak beyond the SLA"]
+    assert invariant_failures({**ok, "participation_breaches": 1}) == ["orders above the participation limit"]

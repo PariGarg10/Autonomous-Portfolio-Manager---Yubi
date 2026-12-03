@@ -116,6 +116,7 @@ class ClientBook:
     silent_breach_days: int = 0  # breach without a same-day escalation (must be 0)
     escalated_day: int = -1
     consecutive_escalations: int = 0
+    max_mandate_streak: int = 0  # longest run of consecutive mandate-escalation days (must be <= SLA)
     amendments: int = 0
     methods: dict[str, int] = field(default_factory=dict)
     # naive benchmark
@@ -513,6 +514,7 @@ class Orchestrator:
         b.escalated_day = t
         if cause == "mandate":
             b.consecutive_escalations += 1
+            b.max_mandate_streak = max(b.max_mandate_streak, b.consecutive_escalations)
             if b.consecutive_escalations >= self.cfg.escalation_sla_days:
                 self._review_desk(t, b)  # takes effect from the next trading day
             detail = ("no compliant portfolio exists for this mandate today; "
@@ -659,6 +661,8 @@ class Orchestrator:
             "unsuitable_trades": sum(b.unsuitable_trades for b in books),
             "unapproved_or_negative_bookings": sum(b.unapproved_bookings for b in books),
             "escalations": sum(b.escalations for b in books),
+            "max_escalation_streak": max((b.max_mandate_streak for b in books), default=0),
+            "escalation_sla_days": self.cfg.escalation_sla_days,
             "mandate_amendments": sum(b.amendments for b in books),
             "deferred_cash_flows": sum(b.deferred_flows for b in books),
             "passive_exceptions_cured": sum(b.cures for b in books),

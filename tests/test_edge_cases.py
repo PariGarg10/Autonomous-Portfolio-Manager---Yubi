@@ -78,6 +78,21 @@ def test_universe_collapse_escalates_remediates_and_amends():
     assert a.account.units[res.tickers.index("GOVT_L")] == 0.0
 
 
+def test_review_desk_amends_on_the_sla_day_exactly():
+    """Escalations on days 30..34 (5 = the SLA); the amendment is logged on the 5th, not before or after."""
+    sc = Scenario("edge")
+    sc.add(30, RatingChange("MUNI", 3))
+    sc.add(30, RatingChange("GOVT_L", 4))
+    res = run_custom(sc, [spec("A", 1, single=None)], n_days=60)
+    sla = res.config.escalation_sla_days
+    esc = [e["day"] for e in res.ledger.entries
+           if e["client"] == "A" and e["kind"] == "ESCALATION" and e["data"]["cause"] == "mandate"]
+    amended = [e["day"] for e in res.ledger.entries if e["client"] == "A" and e["kind"] == "MANDATE_AMENDED"]
+    assert esc == list(range(30, 30 + sla))
+    assert amended == [30 + sla - 1]
+    assert res.stats["max_escalation_streak"] == sla
+
+
 def test_profile_downgrade_with_infeasible_override_is_relaxed():
     sc = Scenario("edge")
     sc.add(10, Restriction("CORP_IG", True))

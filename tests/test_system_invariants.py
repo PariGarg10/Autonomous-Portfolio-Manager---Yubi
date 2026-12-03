@@ -32,6 +32,7 @@ def test_named_scenarios_two_year_horizon(scenario):
 def test_random_adversarial_out_of_sample(seed):
     res = runner.run(SimConfig(scenario="random", seed=seed, n_days=252, n_clients=30))
     assert_hard_invariants(res)
+    assert res.stats["max_escalation_streak"] <= res.config.escalation_sla_days
 
 
 def test_deterministic_replay():

@@ -7,7 +7,8 @@
   python -m apms verify-ledger out/adversarial/audit_ledger.jsonl
 
 Exit code is 1 if any hard invariant fails (silent breach, unsuitable trade,
-unapproved booking, broken ledger), so CI and `make run` fail closed.
+unapproved booking, order above the participation limit, mandate escalation
+longer than the SLA, broken ledger), so CI and `make run` fail closed.
 """
 
 from __future__ import annotations
@@ -45,9 +46,9 @@ def _run_one(job: tuple) -> dict:
 
 
 def _passed(s: dict) -> bool:
-    inv = s["invariants"]
-    return (inv["silent_breach_days"] == 0 and inv["unsuitable_trades"] == 0
-            and inv["unapproved_or_negative_bookings"] == 0 and inv["ledger_chain_valid"])
+    from .report import invariant_failures
+
+    return not invariant_failures(s["invariants"])
 
 
 def _print(s: dict) -> None:
@@ -55,6 +56,7 @@ def _print(s: dict) -> None:
     c, r = perf["composite"], perf["rules_benchmark"]
     print(f"[{s['scenario']:>11}] {'PASS' if _passed(s) else 'FAIL'}  "
           f"silent_breaches={inv['silent_breach_days']} unsuitable_trades={inv['unsuitable_trades']} "
+          f"max_escalation_streak={inv['max_escalation_streak']}/{inv['escalation_sla_days']} "
           f"escalated_days={ops['escalations']} cured={ops['passive_exceptions_cured']} | "
           f"agents vs rules-based: Sharpe {c['sharpe']:.2f}/{r['sharpe']:.2f} "
           f"MDD {c['max_drawdown']:.1%}/{r['max_drawdown']:.1%} vol {c['volatility']:.1%}/{r['volatility']:.1%} | "
