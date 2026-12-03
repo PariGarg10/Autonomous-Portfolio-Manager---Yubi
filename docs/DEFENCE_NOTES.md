@@ -39,10 +39,7 @@ moved some band slightly. Suitability must always win. There's a regression test
 **Q: No lookahead: how do you guarantee it?**
 `MarketFeed` only exposes history up to today; asking for a future day raises `LookaheadError` (`market.py`). Tested.
 
-**Q: Concurrency?**
-Clients are independent given the day's shared forecast, so they can be split across processes (`runner.run_sharded`).
-The test `test_sharded_run_identical` shows final NAVs are bit-identical to a single process. We use the spawn start method,
-not fork, because fork with threads can deadlock.
+**Q: Concurrency?** See the full section "Concurrency and double trading (item 9)" below.
 
 ## Quant questions
 
@@ -148,6 +145,67 @@ All 50 clients share one price path, so their results are not independent: one m
 **Q: Is it legal to use Yahoo data?**
 It is for personal or educational research. The repository credits the source and ships a script to re-download it rather than claiming the data as its own.
 
+## Concurrency and double trading (item 9)
+
+**What was built**
+- Each client's day is a **desk** task. Desks run concurrently on a thread pool (`desk_threads`, default 4). Code: `orchestrator._desk`, `_desk_day`.
+- **Shared read-only inputs:** prices, events, the regime flag and the day's forecast are computed *before* desks start, packed into a frozen `_Day` object, and never written by a desk.
+- **Private journals:** a desk's ledger writes go to its own list (`_log` uses a thread-local). After every desk finishes, journals are committed in client order, so the hash-chained ledger is identical whatever order threads finish in.
+- **Execution safety** (`agents/execution.py`):
+  1. **Base-state hash:** compliance signs a SHA-256 of the exact units and cash it checked (`transition.state_hash`). Execution recomputes it under the account lock; if it differs, `StaleApprovalError`. This is *optimistic concurrency* (compare-and-swap), like a version number on a database row.
+  2. **Per-account lock:** check-and-book is atomic per account. Different accounts never wait for each other.
+  3. **Idempotency:** if the batch just booked arrives again (a retry), Execution returns the original result and changes nothing, like a payment API's idempotency key.
+  4. **One booking per account per day:** a different batch on the same day, or an approval dated before the last booking, gets `DoubleTradeError`.
+  5. Duplicate client IDs are rejected at onboarding, and shards are asserted to be disjoint, so two books or two processes can never own one account.
+
+**Decisions and why**
+
+| decision | why | alternative rejected |
+|---|---|---|
+| Threads for desks, processes for speed | Threads share memory, so they are where races can happen; that is what needed proving. Processes give real CPU speed (3.8× at 500 clients) | Threads only (no speed, because of the GIL); processes only (proves nothing about shared-memory safety) |
+| Compare-and-swap on a state hash | Catches *any* change to the account, whoever made it, and costs one hash. The hash is inside the signed digest, so it cannot be forged | A global lock around the whole day: safe but serial, and hides bugs instead of catching them |
+| Idempotent retry instead of an error | In real systems messages get delivered twice (timeouts, retries). The right behaviour is "booked once, the retry is harmless", not crashing | Raising on every duplicate: a network hiccup would halt trading |
+| Private journals committed in order | The ledger is a hash chain, so the order of entries changes every hash. A fixed commit order makes the audit trail reproducible | Locking the ledger: safe, but the order would depend on thread timing, so the hash would differ run to run |
+| Forecast computed once before desks | One shared input, no lazy-init race, same number for every client | Lazy cache shared by threads: a classic check-then-act race |
+
+**How it is proven** (`tests/test_concurrency.py`)
+- 32 threads, released together by a barrier, book the same signed batch. Result: 1 booking, 31 duplicates suppressed, and the account is exactly in the approved state.
+- Two different batches for one account race on 16 threads, 50 times. In every trial exactly one books; the others get `DoubleTradeError` or `StaleApprovalError`.
+- 40 accounts, each batch delivered 1–5 times in random order on 16 threads: exactly 40 bookings.
+- A full 24-client run with 1 thread vs 8 threads gives the same ledger head (a hash of every decision) and the same NAVs.
+- A full run where every booking is delivered twice gives identical results, with duplicates suppressed equal to batches executed.
+- A spy records thread IDs during a run, proving desks really ran on more than one thread.
+- Every system test asserts at most one `EXECUTED` ledger entry per client per day.
+
+**Questions to expect**
+
+**Q: Python has a GIL. Is this really parallel?**
+Honest answer:
+- Desk threads are *concurrent*: they interleave at arbitrary points, which is exactly when races happen, and the tests show nothing breaks.
+- They are not *parallel* on CPython: 8 threads took 23 s vs 19 s for 1 thread, because of the GIL plus thread overhead. That measurement is in RESULTS §8.
+- Real parallel speed comes from processes: 4 shards run 500 clients 3.8× faster.
+- On free-threaded Python 3.13t the same code would run truly in parallel, since its correctness comes from explicit locks and private journals, not from the GIL.
+
+**Q: If the GIL serialises everything, are the race tests meaningful?**
+Yes. The GIL switches threads periodically, so check-then-act sequences *can* interleave. The race tests set the switch interval to 1 µs to make this happen constantly.
+
+Measured:
+- With the per-account lock removed, the race tests failed in 6 of 6 runs.
+- With the lock, they passed in 10 of 10.
+- This is now a permanent **mutation test** (`test_race_tests_catch_a_missing_lock`): it disables the lock and asserts the race really double-books. That proves the test can catch the bug it guards against.
+- To show it live, comment out `with self._lock_for(...)` in `execution.py` and run `pytest tests/test_concurrency.py`.
+
+**Q: Why not just one big lock?**
+That would make it correct by making it serial. Per-account locks let unrelated accounts proceed, which is how a real broker scales: contention exists only where there is a real conflict (one account).
+
+**Q: How is "no account traded twice" proven and not just claimed?**
+- **Statically:** every system test scans the ledger for two `EXECUTED` entries for one client and day.
+- **Dynamically:** the race tests and the doubled-delivery run.
+- **Structurally:** an approval carries the exact state it was judged on, so even a bug that sent two batches could not book the second.
+
+**Q: Why isn't it faster with threads?**
+The work per desk is mostly Python-level optimisation (SLSQP callbacks), which holds the GIL. The design choice was correctness first, with speed from processes. Switching to a GIL-free QP solver (OSQP) or free-threaded Python would let the threads scale.
+
 ## Engineering questions
 
 **Q: Reproducibility?**
@@ -156,7 +214,7 @@ It is for personal or educational research. The repository credits the source an
 - BLAS threads are set to 1, which is also 8× faster for small matrices.
 
 **Q: How is it tested?**
-- 78 tests at 95% coverage: unit tests, Hypothesis property tests (random forecasts against every profile), edge cases
+- 89 tests at 95% coverage: unit tests, Hypothesis property tests (random forecasts against every profile), edge cases
   (300% deposit, 99% withdrawal, −95% crash, universe collapse) and end-to-end invariant tests.
 - CI runs ruff, the tests with a 90% coverage floor, and the Docker run under a 180 s timeout.
 

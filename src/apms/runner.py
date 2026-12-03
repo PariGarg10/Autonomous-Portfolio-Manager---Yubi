@@ -63,6 +63,9 @@ def run_sharded(cfg: SimConfig, workers: int, clients_path=None) -> list[RunResu
 
     cfg, instruments, clients, market, scenario = prepare(cfg, clients_path)
     shards = [clients[k::workers] for k in range(workers)]
+    ids = [c.client_id for sh in shards for c in sh]
+    # Every account lives in exactly one shard, so no two processes can ever trade it.
+    assert sorted(ids) == sorted(c.client_id for c in clients) and len(set(ids)) == len(ids)
     jobs = [(cfg, instruments, sh, market, scenario) for sh in shards if sh]
     with ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
         return list(pool.map(_run_shard, jobs))

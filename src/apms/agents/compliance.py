@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 from ..domain import CASH_RISK_RATING, INVESTABLE_CLASSES, AssetClass, Mandate, Order, Side, Violation
-from ..transition import TransitionResult, apply_batch, batch_digest
+from ..transition import TransitionResult, apply_batch, batch_digest, state_hash
 from ..universe import ReferenceData
 
 WEIGHT_EPS = 1e-9
@@ -34,6 +35,7 @@ class ApprovedBatch:
     digest: str
     signature: str
     expected: TransitionResult
+    base_state: str = ""  # state_hash of the account compliance checked the batch against
 
 
 @dataclass(frozen=True)
@@ -169,6 +171,7 @@ class ComplianceAgent:
         self._key = signing_key
         self.reviews = 0
         self.rejections = 0
+        self._counter_lock = threading.Lock()  # reviews run concurrently, one per client desk
 
     def sign(self, digest: str) -> str:
         return hmac.new(self._key, digest.encode(), hashlib.sha256).hexdigest()
@@ -193,7 +196,8 @@ class ComplianceAgent:
         is broken, and the breach is strictly smaller after the trade than before.
         Trade-level suitability is never relaxed.
         """
-        self.reviews += 1
+        with self._counter_lock:
+            self.reviews += 1
         orders = tuple(orders)
         violations = check_orders(orders, units, mandate, self.ref)
         if not violations:
@@ -213,9 +217,11 @@ class ComplianceAgent:
                         f"breach (suitability, limits) {before[0]:.4f},{before[1]:.4f} -> "
                         f"{after[0]:.4f},{after[1]:.4f}"))
         if violations:
-            self.rejections += 1
+            with self._counter_lock:
+                self.rejections += 1
             return Review(None, tuple(violations))
-        digest = batch_digest(client_id, day, orders, cash_flow, prices)
+        base = state_hash(units, cash)
+        digest = batch_digest(client_id, day, orders, cash_flow, prices, base)
         batch = ApprovedBatch(client_id, day, orders, float(cash_flow), prices.copy(), digest,
-                              self.sign(digest), result)
+                              self.sign(digest), result, base)
         return Review(batch, ())

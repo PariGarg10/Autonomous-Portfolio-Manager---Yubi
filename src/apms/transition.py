@@ -67,10 +67,19 @@ def nav(units: np.ndarray, cash: float, prices: np.ndarray) -> float:
     return float(cash + units @ prices)
 
 
+def state_hash(units: np.ndarray, cash: float) -> str:
+    """Fingerprint of an account's holdings and cash (exact, bit-level)."""
+    h = hashlib.sha256(np.ascontiguousarray(units, dtype=np.float64).tobytes())
+    h.update(float(cash).hex().encode())
+    return h.hexdigest()
+
+
 def batch_digest(client_id: str, day: int, orders: Sequence[Order], cash_flow: float,
-                 prices: np.ndarray) -> str:
+                 prices: np.ndarray, base_state: str = "") -> str:
+    """What compliance signs: who, when, which orders, which prices, and the exact account
+    state the batch was checked against (so it cannot be booked onto any other state)."""
     h = hashlib.sha256()
-    h.update(f"{client_id}|{day}|{float(cash_flow).hex()}|".encode())
+    h.update(f"{client_id}|{day}|{float(cash_flow).hex()}|{base_state}|".encode())
     h.update("|".join(o.canonical() for o in orders).encode())
     h.update(prices.astype(np.float64).tobytes())
     return h.hexdigest()

@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 78-test suite (unit, property-based, edge-case, analytics and end-to-end invariant tests; about 3 minutes; 95% line coverage) with:
+Run the 89-test suite (unit, property-based, edge-case, concurrency, analytics and end-to-end invariant tests; about 4 minutes; 95% line coverage) with:
 
 ```bash
 make test
@@ -147,6 +147,17 @@ Lower risk is partly just holding less risk, so the report also scales the rules
 - **Risk-model calibration:** every day the system records each client's ex-ante volatility and a Student-t VaR, then scores them against the next day's return. The std of the standardised return is 0.96–1.04 (1 is perfect), and VaR99 passes the Kupiec test for 50 of 50 clients in every scenario.
 - **Ablation** (`make ablation`): the RiskAgent and the vol target each reduce crash drawdown significantly. The momentum signal adds nothing; this is reported, not tuned away.
 - **Scale** (`make scale`): 500 clients × 504 days run in 46 s on 4 processes (3.8× faster than one), with results bit-identical to a single process.
+
+### Concurrency: parallel desks, no double trading
+
+- **Desks:** each client's day (risk, triggers, rebalance, compliance, booking, audit) is a desk task, and desks run concurrently on a thread pool (`desk_threads`).
+- **Determinism:** each desk writes to its own journal; journals are committed in a fixed order, so the ledger is bit-identical for 1 or 8 threads.
+- **Execution safety:**
+  - Compliance signs a hash of the exact account state it approved, and a booking onto any other state is refused.
+  - Check-and-book runs under a per-account lock.
+  - Re-delivering a batch is a no-op.
+  - An account books at most once per day.
+- **Tests:** `tests/test_concurrency.py` races 32 threads on one batch, races two desks on one account 50 times, delivers every booking twice, and compares thread counts. Details and timings are in [RESULTS.md](RESULTS.md) §8.
 
 ### Real market prices
 

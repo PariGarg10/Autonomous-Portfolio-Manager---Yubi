@@ -32,8 +32,11 @@ def assert_hard_invariants(res):
         assert len(b.nav_end) == res.config.n_days
     # Every breach-day is an escalated day (no silent breach), and no escalation
     # streak outlives the review-desk SLA (an amendment starts a new episode).
-    esc, amended = {}, {}
+    esc, amended, traded = {}, {}, set()
     for e in res.ledger.entries:
+        if e["kind"] == "EXECUTED":  # no account is ever booked twice in a day
+            assert (e["client"], e["day"]) not in traded, e
+            traded.add((e["client"], e["day"]))
         if e["kind"] == "ESCALATION":
             esc.setdefault(e["client"], []).append(e["day"])
         if e["kind"] == "MANDATE_AMENDED":

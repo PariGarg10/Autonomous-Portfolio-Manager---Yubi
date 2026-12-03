@@ -142,3 +142,49 @@ All four runs: 0 silent breaches, 0 unsuitable trades, ledger valid.
    - Untried fixes, deliberately not tuned on this data: a shorter half-life, or a GARCH model with a jump term.
 
 Per-client counts above are not independent tests: all 50 clients share one market path. So no p-values are claimed for real data. The seed studies in sections 4–5 carry the statistics.
+
+## 8. Concurrency: parallel desks, no double trading (`tests/test_concurrency.py`)
+
+**How it works:**
+- Each trading day, every client's work (risk check, triggers, rebalance, compliance review, booking, end-of-day audit) runs as a **desk** task.
+- Desks run concurrently on a thread pool (`desk_threads`, default 4). Separately, clients can be sharded across processes (`run_sharded`).
+- Everything desks share (prices, events, the day's forecast) is fixed before they start and read-only.
+- Each desk writes ledger entries to its own journal. Journals are committed in a fixed client order once all desks finish.
+
+**What prevents double trading** (`agents/execution.py`):
+
+| mechanism | what it stops |
+|---|---|
+| Compliance signs `base_state`, a hash of the exact holdings and cash it checked | Booking an approval onto an account that changed after approval (compare-and-swap) |
+| Per-account lock around check-and-book | Two threads interleaving on one account |
+| Idempotent re-delivery: the batch just booked returns its original result | A retry or duplicate message trading twice |
+| At most one booking per account per day; approvals dated before the last booking refused | A second, different batch the same day; replaying an old approval |
+| Duplicate client IDs rejected at onboarding; shards checked to be disjoint | Two books, or two processes, owning one account |
+
+**Proof (tests):**
+
+| test | result |
+|---|---|
+| Same signed batch fired by 32 threads released at one instant | booked once, 31 duplicates suppressed |
+| Two different batches for one account, 16 threads, 50 trials | exactly one books in every trial; the rest get `DoubleTradeError` or `StaleApprovalError` |
+| 40 accounts, each batch delivered 1–5 times, shuffled, 16 threads | 40 bookings; every account in exactly its approved state |
+| Approval judged on an old state | `StaleApprovalError` |
+| Forged `base_state` | signature check fails |
+| Full run with 1 thread vs 8 threads | identical ledger head and identical NAVs, bit for bit |
+| Full run with every booking delivered twice (at-least-once bus) | duplicates suppressed = batches executed; results identical |
+| Spy on thread IDs during a run | desks ran on more than one thread |
+| Mutation test: per-account lock removed | the 32-thread race double-books, so the tests can detect the bug (without the lock, 6 of 6 runs failed; with it, 10 of 10 passed) |
+| Every system test | at most one `EXECUTED` entry per (client, day) in the ledger |
+
+**Speed, honestly** (50 clients, 504 days, one process):
+
+| threads | 1 | 4 | 8 |
+|---|---|---|---|
+| runtime | 19.1 s | 20.3 s | 23.1 s |
+| ledger head | `a850c1b7…` | `a850c1b7…` | `a850c1b7…` |
+
+CPython's global interpreter lock (GIL) lets only one thread run Python code at a time, so threads interleave rather than run simultaneously, and add a little overhead.
+
+- **Threads** are here to prove correctness: desks really do interleave at arbitrary points, and nothing breaks or changes.
+- **Processes** give real CPU parallelism: 3.8× at 500 clients (§6).
+- On free-threaded Python (3.13t and later) the same desk code would run in true parallel. Its own safety does not rely on the GIL (explicit locks, private journals), though NumPy and SciPy would also need to be free-threading safe.

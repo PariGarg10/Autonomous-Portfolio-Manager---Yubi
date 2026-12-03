@@ -43,12 +43,14 @@ def test_wrong_key_or_wrong_account_rejected(ref, balanced):
         ExecutionAgent(ref, b"key").execute(batch, Account("T2", acct.units, acct.cash))
 
 
-def test_stale_approval_rejected(ref, balanced):
-    """Account changed after approval (e.g. a concurrent booking): the approval is void."""
+def test_replay_is_a_no_op(ref, balanced):
+    """Re-delivering the batch just booked changes nothing (idempotent); see test_concurrency.py."""
     _, exe, acct, batch = setup(ref, balanced)
     exe.execute(batch, acct)
-    with pytest.raises(UnauthorisedTradeError):
-        exe.execute(batch, acct)  # replay
+    units, cash = acct.units.copy(), acct.cash
+    exe.execute(batch, acct)  # replay
+    assert np.array_equal(acct.units, units) and acct.cash == cash
+    assert exe.batches == 1 and exe.duplicates_suppressed == 1
 
 
 def test_value_conservation(ref):

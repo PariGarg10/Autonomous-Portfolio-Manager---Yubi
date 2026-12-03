@@ -18,6 +18,7 @@ class SimConfig:
     cash_buffer: float = 0.005
     turnover_penalty: float = 2.0
     escalation_sla_days: int = 5  # simulated human review desk amends an infeasible mandate after this
+    desk_threads: int = 4  # client desks run concurrently within each day (1 = sequential)
     scenario: str = "adversarial"
     # Ablation switches (all on = the full system). Used by `python -m apms.ablation`.
     use_signal: bool = True  # ResearchAgent momentum signal (off = prior-only expected returns)

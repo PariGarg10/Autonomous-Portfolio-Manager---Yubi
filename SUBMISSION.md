@@ -32,12 +32,12 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 - every end-of-day breach coincides with a same-day escalation, and escalations last at most the 5-day SLA;
 - the ledger chain is intact and replay is deterministic.
 
-**Concurrency:** clients are sharded across processes; the results are bit-identical to a single process (tested).
+**Concurrency:** client desks run on threads (and processes); results are bit-identical for any count. Compliance signs the account-state hash; Execution books under a per-account lock, rejects stale approvals, ignores re-deliveries. Tested with 32 racing threads and doubled deliveries: no account trades twice.
 
-**Tested** (78 tests, 95% coverage, Hypothesis, CI with ruff): rule boundaries, forged batches, 300% deposits, 99% withdrawals, −95% crash, sanctions, fallen angels, universe collapse, lookahead, ledger tampering.
+**Tested** (89 tests, 95% coverage, Hypothesis, CI with ruff): rule boundaries, forged batches, 300% deposits, 99% withdrawals, −95% crash, sanctions, fallen angels, universe collapse, lookahead, ledger tampering.
 
 ## 6. Empirical Benchmarks
-50 clients, 504 days, 4 cores, costs 2–50 bps. **Fair benchmark:** a rules-based model portfolio, same compliance gate and events, no research, risk or optimiser agents. Agents vs benchmark, medians over 10 unseen seeds, paired Wilcoxon p (`make bench`):
+50 clients, 504 days, costs 2–50 bps. **Fair benchmark:** rules-based model portfolio, same compliance gate and events, no research/risk/optimiser agents. Medians over 10 unseen seeds, agents vs benchmark, paired Wilcoxon p (`make bench`):
 
 | scenario | max DD | volatility | CAGR |
 |---|---|---|---|
@@ -50,9 +50,9 @@ Sharpe: n.s. All 40 runs: 0 silent breaches, 0 unsuitable trades.
 
 - **Risk-matched** (benchmark de-levered to the agents' volatility, seed-42 crash): drawdown 8.4% vs 9.4%, CAGR 13.7% vs 10.7%; 44/50 clients lower drawdown; 50/50 within vol target vs 30/50.
 - **Calibration:** standardised-return std 0.96–1.04; VaR99 passes Kupiec for 50/50 clients in every scenario.
-- **Ablation:** removing the RiskAgent raises crash drawdown from 12.1% to 13.0% (p=.004); removing the vol target lowers Sharpe (p=.01). The momentum signal adds nothing; this is reported, not tuned.
+- **Ablation:** without the RiskAgent crash drawdown rises 12.1%→13.0% (p=.004); without the vol target Sharpe falls (p=.01). The momentum signal adds nothing (reported, not tuned).
 - **Honest loss:** in calm markets the rules-based mix earns a higher Sharpe (0.45 vs 0.38).
-- **Real prices** (`make real`; ETF proxies, 2020-21 and 2022-23, daily T-bill rate, nothing tuned): 0 breaches; 50/50 clients within vol target vs 1/50 (2020-21). Loss: at equal risk, 2020-21 lags. The RiskAgent de-risked in the crash and re-risked after a 25% rebound. VaR99 breaches rise to about 2%.
+- **Real prices** (`make real`; ETF proxies, 2020-21 and 2022-23; nothing tuned): 0 breaches; 50/50 clients within vol target vs 1/50. Loss: at equal risk 2020-21 lags; the RiskAgent re-risked only after a 25% rebound. VaR99 breaches ~2%.
 
 ## 7. Trade-Off Analysis & Scalability
 **Measured (`make scale`):** 50 clients take 18 s on one process, 7.5 s on four; 500 clients (10×) take 174 s and 46 s (3.8×). Decision latency: p50 3.5 ms, p99 49 ms.
@@ -69,4 +69,4 @@ Built with Claude Code. Flaws it introduced, which I diagnosed and fixed:
 3. **Mis-calibration:** equity premium too low. Recalibrated drifts.
 4. **Non-determinism:** wall-clock time in the hash chain. Removed.
 5. **Normal VaR** under-predicted tails. Replaced with Student-t, plus Kupiec tests.
-6. **Fork-based multiprocessing** risked deadlocks. Switched to spawn.
+6. **Fork multiprocessing** risked deadlocks; switched to spawn.
