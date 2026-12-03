@@ -27,6 +27,8 @@ jobs:
         run: python -m pytest -q --cov=apms --cov-report=term --cov-fail-under=90
       - name: One-command run (invariants gate the exit code)
         run: python -m apms run-all --clients data/clients.json --out out
+      - name: Real-price run (2020-21, 2022-23)
+        run: python -m apms run-real --out out/real
       - uses: actions/upload-artifact@v4
         with:
           name: report

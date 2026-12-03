@@ -1,13 +1,23 @@
 IMAGE ?= apms:latest
 PY ?= python3
 
-.PHONY: run test bench ablation scale lint local-install local-run clean
+.PHONY: run real fetch-real test bench ablation scale lint local-install local-run clean
 
 ## One command: build the pinned image, run every scenario, write out/report.html
 run:
 	docker build -t $(IMAGE) .
 	mkdir -p out && chmod 777 out
 	docker run --rm -v "$(CURDIR)/out:/app/out" $(IMAGE)
+
+## Real ETF prices: 2020-21 (COVID crash) and 2022-23 (rate shock), out/real/report.html
+real:
+	docker build -t $(IMAGE) .
+	mkdir -p out && chmod 777 out
+	docker run --rm -v "$(CURDIR)/out:/app/out" $(IMAGE) python -m apms run-real --out out/real
+
+## Re-download data/real/prices.csv from Yahoo Finance (needs network; the repo ships the file)
+fetch-real:
+	PYTHONPATH=src $(PY) -m apms.fetch_real --out data/real/prices.csv
 
 ## Tests only (in the container)
 test:

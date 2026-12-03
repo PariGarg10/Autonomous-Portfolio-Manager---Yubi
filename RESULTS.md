@@ -92,3 +92,53 @@ Conclusions:
 
 Clients are independent given the shared daily forecast, so sharding is exact: every client's final NAV
 is bit-identical to the single-process run.
+
+## 7. Real market prices (`make real`, `out/real/report.html`)
+
+**Data:**
+- `data/real/prices.csv`: dividend-adjusted daily closes from Yahoo Finance for one real fund per model instrument. The mapping is in `data/real/SOURCE.json` and `src/apms/fetch_real.py`; for example `EQ_US`→SPY, `GOVT_L`→TLT, `CORP_HY`→HYG, `CRYPTO`→BTC-USD.
+- The 13-week T-bill yield is used as the cash rate. Agents see it **one day at a time**; a test proves that changing future rates leaves every earlier decision unchanged.
+
+**Windows:** two 504-day windows, each with the preceding 252 days as look-back:
+- 2020-01-02 → 2021-12-30: COVID crash, then a V-shaped recovery. Cash rate 0.2%.
+- 2022-01-03 → 2024-01-04: rate shock; stocks and bonds fell together. Cash rate 3.5%.
+
+**Events:** each window runs with the `baseline` events (cash flows only) and with the `adversarial` events (downgrades, sanctions, profile changes, withdrawal run, single-name jumps). Same 50 clients as `make run`.
+
+Nothing was tuned on this data: the agents use exactly the parameters chosen on simulated markets.
+
+| window / events | agents CAGR / max DD / vol / Sharpe | rules-based | rules-based, risk-matched | lower DD than rules-based | within vol target: agents / rules |
+|---|---|---|---|---|---|
+| 2020-21 / baseline | 6.8% / 17.8% / 10.6% / 0.65 | 11.3% / 21.3% / 14.0% / 0.82 | 8.9% / 16.6% / 10.7% / 0.83 | 50 / 50 | 50 / 1 |
+| 2020-21 / adversarial | 6.8% / 17.8% / 10.5% / 0.66 | 11.6% / 21.3% / 13.9% / 0.85 | 9.1% / 16.6% / 10.6% / 0.86 | 50 / 50 | 50 / 2 |
+| 2022-23 / baseline | 0.4% / 12.8% / 7.7% / −0.37 | −0.2% / 16.0% / 10.2% / −0.31 | 1.1% / 11.5% / 7.8% / −0.27 | 49 / 50 | 50 / 40 |
+| 2022-23 / adversarial | 2.4% / 12.9% / 8.0% / −0.10 | −0.2% / 15.8% / 10.0% / −0.32 | 0.9% / 12.3% / 8.2% / −0.28 | 49 / 50 | 50 / 40 |
+
+All four runs: 0 silent breaches, 0 unsuitable trades, ledger valid.
+
+| window | std of z (1 = ideal) | VaR95 breaches (5%) | VaR99 breaches (1%) | VaR99 if normal | Kupiec pass VaR95 / VaR99 |
+|---|---|---|---|---|---|
+| 2020-21 | 1.10–1.11 | 4.7–4.9% | 2.1% | 2.4% | 50 / 10–11 |
+| 2022-23 | 1.06–1.12 | 6.8% | 1.7% | 2.0–2.1% | 34–36 / 39 |
+
+**What real data shows (not all of it flattering):**
+
+1. **Safety holds.** No unsuitable trade and no silent breach through the COVID crash and the 2022 bond crash.
+2. **Risk control holds.**
+   - Every client stays within its volatility target.
+   - Under the rules-based portfolio, 49 of 50 clients exceed it in 2020-21.
+   - Drawdown is lower than rules-based for 49–50 of 50 clients.
+3. **At equal risk, 2020-21 is a loss.**
+   - What happened: the RiskAgent flagged stress on 2020-02-27 (S&P −12%) and cut risk, then switched the flag off on 2020-04-23, after the S&P had already rebounded about 25% from its low. The ledger's `REGIME` entries show both dates.
+   - This is the known weakness of volatility targeting: it protects in a crash and lags a fast V-shaped recovery.
+   - The risk-matched portfolio holds the same risk level throughout, so it captured the rebound.
+4. **2022-23 is mixed.**
+   - With adversarial events the agents have higher CAGR than risk-matched (2.4% vs 0.9%), because the fixed mix held long bonds through the rate shock.
+   - With baseline events, risk-matched is slightly ahead.
+5. **The risk model is less well calibrated than in simulation.**
+   - VaR99 is breached on 1.7–2.1% of days instead of 1%, and predicted risk runs about 10% low.
+   - Real volatility jumps faster than a 21-day EWMA adapts, and the simulated market had no jumps of March-2020 size.
+   - The Student-t VaR still beats a normal VaR in every window.
+   - Untried fixes, deliberately not tuned on this data: a shorter half-life, or a GARCH model with a jump term.
+
+Per-client counts above are not independent tests: all 50 clients share one market path. So no p-values are claimed for real data. The seed studies in sections 4–5 carry the statistics.

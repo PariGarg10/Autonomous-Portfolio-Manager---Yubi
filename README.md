@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 70-test suite (unit, property-based, edge-case, analytics and end-to-end invariant tests; about 2 minutes; 96% line coverage) with:
+Run the 78-test suite (unit, property-based, edge-case, analytics and end-to-end invariant tests; about 3 minutes; 95% line coverage) with:
 
 ```bash
 make test
@@ -66,6 +66,10 @@ docker run --rm -v "$PWD/my:/my" apms:latest python -m apms run --clients /my/cl
 
 ```bash
 make bench                                                                        # 10 unseen seeds x 4 scenarios
+```
+
+```bash
+make real                                                                         # real ETF prices, 2020-21 and 2022-23
 ```
 
 ```bash
@@ -144,6 +148,24 @@ Lower risk is partly just holding less risk, so the report also scales the rules
 - **Ablation** (`make ablation`): the RiskAgent and the vol target each reduce crash drawdown significantly. The momentum signal adds nothing; this is reported, not tuned away.
 - **Scale** (`make scale`): 500 clients × 504 days run in 46 s on 4 processes (3.8× faster than one), with results bit-identical to a single process.
 
+### Real market prices
+
+`make real` (or `python -m apms run-real`) replays the same 50 clients on real fund prices.
+
+- **Data:** `data/real/prices.csv` holds dividend-adjusted daily closes for one real fund per model instrument (SPY, TLT, HYG, GLD, BTC and others), plus the 13-week T-bill rate.
+- **Windows:** two two-year windows. 2020-21 covers the COVID crash and rebound; 2022-23 covers the rate shock, when stocks and bonds fell together.
+- **No lookahead:** the cash rate is revealed one day at a time, and nothing after a window is loaded.
+- **Reproducible:** `python -m apms.fetch_real` re-downloads the file. Runs use the committed copy and never need the network.
+
+Results:
+
+- No unsuitable trade and no silent breach on real data.
+- Every client stays within its volatility target, against 1 of 50 for the rules-based portfolio in 2020-21.
+- At equal risk the agents lose in 2020-21: they cut risk in the crash and re-risked only after a 25% rebound.
+- The risk model under-predicts real tails: VaR99 is breached on about 2% of days instead of 1%.
+
+Nothing was tuned on real data. See [RESULTS.md](RESULTS.md) §7.
+
 Full tables are in [RESULTS.md](RESULTS.md).
 
 ### Scenarios (`scenarios.py`)
@@ -174,7 +196,9 @@ src/apms/
   bench.py           multi-seed benchmark with paired Wilcoxon tests
   ablation.py        one-agent-off study
   scale.py           measured throughput and sharding check
+  fetch_real.py      downloads data/real/prices.csv (ETF proxies + T-bill rate) from Yahoo Finance
 tests/               unit, property-based (Hypothesis), edge-case and end-to-end invariant tests
-data/                sample evaluation book (50 clients), universe, prices
+data/                sample evaluation book (50 clients), universe, simulated prices
+data/real/           real ETF prices 2018-12 .. 2024-03 and SOURCE.json (proxy mapping, provenance)
 run.sh, run.ps1      one-command entry points (Linux/macOS, Windows)
 ```

@@ -1,0 +1,90 @@
+{
+  "source": "Yahoo Finance chart API, adjusted close (dividends and splits reinvested)",
+  "fetched": "2026-12-03",
+  "start": "2018-12-03",
+  "end": "2024-03-28",
+  "rows": 1338,
+  "rf_column": "^IRX 13-week T-bill yield, percent",
+  "proxies": {
+    "GOVT_S": {
+      "symbol": "SHY",
+      "name": "iShares 1-3 Year Treasury Bond ETF"
+    },
+    "MUNI": {
+      "symbol": "MUB",
+      "name": "iShares National Muni Bond ETF"
+    },
+    "GOVT_L": {
+      "symbol": "TLT",
+      "name": "iShares 20+ Year Treasury Bond ETF"
+    },
+    "CORP_IG": {
+      "symbol": "LQD",
+      "name": "iShares iBoxx $ Investment Grade Corporate Bond ETF"
+    },
+    "CORP_HY": {
+      "symbol": "HYG",
+      "name": "iShares iBoxx $ High Yield Corporate Bond ETF"
+    },
+    "EM_DEBT": {
+      "symbol": "EMB",
+      "name": "iShares J.P. Morgan USD Emerging Markets Bond ETF"
+    },
+    "EQ_US": {
+      "symbol": "SPY",
+      "name": "SPDR S&P 500 ETF"
+    },
+    "EQ_DIV": {
+      "symbol": "VIG",
+      "name": "Vanguard Dividend Appreciation ETF"
+    },
+    "EQ_TECH": {
+      "symbol": "XLK",
+      "name": "Technology Select Sector SPDR"
+    },
+    "EQ_HLTH": {
+      "symbol": "XLV",
+      "name": "Health Care Select Sector SPDR"
+    },
+    "EQ_FIN": {
+      "symbol": "XLF",
+      "name": "Financial Select Sector SPDR"
+    },
+    "EQ_ENGY": {
+      "symbol": "XLE",
+      "name": "Energy Select Sector SPDR"
+    },
+    "EQ_TOBC": {
+      "symbol": "MO",
+      "name": "Altria Group (no US tobacco ETF exists; largest US tobacco stock)"
+    },
+    "EQ_DEFN": {
+      "symbol": "ITA",
+      "name": "iShares U.S. Aerospace & Defense ETF"
+    },
+    "EQ_SMALL": {
+      "symbol": "IWM",
+      "name": "iShares Russell 2000 ETF"
+    },
+    "EQ_EM": {
+      "symbol": "EEM",
+      "name": "iShares MSCI Emerging Markets ETF"
+    },
+    "GOLD": {
+      "symbol": "GLD",
+      "name": "SPDR Gold Shares"
+    },
+    "REIT": {
+      "symbol": "VNQ",
+      "name": "Vanguard Real Estate ETF"
+    },
+    "INFRA": {
+      "symbol": "IGF",
+      "name": "iShares Global Infrastructure ETF"
+    },
+    "CRYPTO": {
+      "symbol": "BTC-USD",
+      "name": "Bitcoin in USD"
+    }
+  }
+}

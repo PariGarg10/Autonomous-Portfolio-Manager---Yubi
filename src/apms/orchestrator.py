@@ -217,6 +217,10 @@ class Orchestrator:
         rf_daily = self.cfg.risk_free_rate / TRADING_DAYS
         for t in range(self.feed.n_days):
             prices = self.feed.advance()
+            rate = self.feed.rate()
+            if rate is not None:  # real data: today's T-bill yield, never a future one
+                rf_daily = rate / TRADING_DAYS
+                self.research.rf = self.pm.rf = rate
             flows_frac: dict[str, float] = {}
             changed_clients: set[str] = set()
             ref_changed = False

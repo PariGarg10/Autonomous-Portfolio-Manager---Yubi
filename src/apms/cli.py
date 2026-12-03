@@ -2,6 +2,7 @@
 
   python -m apms run-all   [--out out] [--seed 42] [--days 504] [--clients F] [--universe F] [--prices F]
   python -m apms run       --scenario adversarial [...same options]
+  python -m apms run-real  [--out out/real]   real ETF prices, 2020-21 and 2022-23, two event sets
   python -m apms generate-data --out data
   python -m apms verify-ledger out/adversarial/audit_ledger.jsonl
 
@@ -37,9 +38,10 @@ def _run_one(job: tuple) -> dict:
     from . import runner
     from .report import write_run
 
-    cfg, out, clients, universe, prices = job
-    res = runner.run(cfg, clients, universe, prices)
-    return write_run(res, Path(out) / cfg.scenario)
+    cfg, out, clients, universe, prices, *rest = job
+    start, label = rest if rest else (None, None)
+    res = runner.run(cfg, clients, universe, prices, start)
+    return write_run(res, Path(out) / (label or cfg.scenario).replace(" ", "_").replace("/", "_"), label)
 
 
 def _passed(s: dict) -> bool:
@@ -59,12 +61,18 @@ def _print(s: dict) -> None:
           f"ignores-rules breaches={ops['benchmark_eod_breach_days']} | {ops['runtime_seconds']:.1f}s")
 
 
-def cmd_run(args, scenarios: list[str]) -> int:
+# Real-data windows: each has 252 trading days of look-back before it in data/real/prices.csv.
+REAL_WINDOWS = {"2020-21": "2020-01-02", "2022-23": "2022-01-03"}
+REAL_SCENARIOS = ("baseline", "adversarial")
+
+
+def cmd_run(args, scenarios: list[str], jobs: list[tuple] | None = None) -> int:
     from .report import write_html
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    jobs = [(_cfg(args, sc), str(out), args.clients, args.universe, args.prices) for sc in scenarios]
+    if jobs is None:
+        jobs = [(_cfg(args, sc), str(out), args.clients, args.universe, args.prices) for sc in scenarios]
     if args.workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(max_workers=min(args.workers, len(jobs)),
                                  mp_context=get_context("spawn")) as pool:
@@ -122,6 +130,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--out", default="data")
     g.add_argument("--seed", type=int, default=42)
     g.add_argument("--days", type=int, default=504)
+    rr = sub.add_parser("run-real", help="run on real ETF prices (data/real/prices.csv)")
+    common(rr)
+    rr.set_defaults(out="out/real", prices="data/real/prices.csv", clients="data/clients.json")
     v = sub.add_parser("verify-ledger", help="verify an audit ledger's hash chain")
     v.add_argument("path")
 
@@ -130,6 +141,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args, list(SCENARIOS))
     if args.cmd == "run":
         return cmd_run(args, [args.scenario])
+    if args.cmd == "run-real":
+        jobs = [(_cfg(args, sc), args.out, args.clients, args.universe, args.prices, start, f"real {w} / {sc}")
+                for w, start in REAL_WINDOWS.items() for sc in REAL_SCENARIOS]
+        return cmd_run(args, [], jobs)
     if args.cmd == "generate-data":
         return cmd_generate(args)
     return cmd_verify(args)

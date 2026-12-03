@@ -20,7 +20,7 @@ def _num(x):
     return x
 
 
-def write_run(res: RunResult, out: Path) -> dict:
+def write_run(res: RunResult, out: Path, label: str | None = None) -> dict:
     """Persist one scenario run and return a JSON-safe summary (used by the HTML report)."""
     out.mkdir(parents=True, exist_ok=True)
     rows = client_metrics(res)
@@ -32,7 +32,7 @@ def write_run(res: RunResult, out: Path) -> dict:
         w.writeheader()
         w.writerows(public_rows)
     summary = {
-        "scenario": res.scenario.name,
+        "scenario": label or res.scenario.name,
         "scenario_events": res.scenario.describe(),
         "config": res.config.to_dict(),
         "invariants": {

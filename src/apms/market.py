@@ -72,6 +72,8 @@ class MarketPath:
     prices: np.ndarray  # [burn_in + n_days, n]  closing prices
     regimes: np.ndarray  # [burn_in + n_days]  (-1 when unknown, e.g. loaded data)
     burn_in: int
+    dates: tuple[str, ...] | None = None  # calendar dates (real data only)
+    rf_series: np.ndarray | None = None  # annual cash rate per row (real data only)
 
     @property
     def n_days(self) -> int:
@@ -155,6 +157,11 @@ class MarketFeed:
             raise LookaheadError(f"day {day} requested on day {self._t}")
         return self._path.prices[self._path.burn_in + day].copy()
 
+    def rate(self) -> float | None:
+        """Today's annual cash rate, if the data has one (no future values are visible)."""
+        rf = self._path.rf_series
+        return None if rf is None else float(rf[self._path.burn_in + self._t])
+
     def history(self) -> np.ndarray:
         """All closes up to and including today (read-only view)."""
         view = self._path.prices[: self._path.burn_in + self._t + 1]
@@ -163,23 +170,46 @@ class MarketFeed:
         return view
 
 
-def load_prices_csv(path: str | Path, tickers: tuple[str, ...], n_days: int | None) -> MarketPath:
-    """CSV with a header ``date,<ticker>,...``; last ``n_days`` rows are simulated, the rest history."""
+def load_prices_csv(path: str | Path, tickers: tuple[str, ...], n_days: int | None,
+                    start: str | None = None, history: int = TRADING_DAYS) -> MarketPath:
+    """CSV with a header ``date,<ticker>,...[,RF]``.
+
+    Without ``start``: the last ``n_days`` rows are simulated and the rest is history.
+    With ``start`` (a date in the first column): ``history`` rows before it are the
+    agents' look-back, and ``n_days`` rows from it are the simulated window; rows after
+    the window are dropped, so they cannot leak. An optional ``RF`` column (annual
+    percent, e.g. the T-bill yield) becomes the cash rate, revealed one day at a time.
+    """
     with open(path, newline="") as fh:
         reader = csv.DictReader(fh)
-        missing = [t for t in tickers if t not in (reader.fieldnames or [])]
+        fields = reader.fieldnames or []
+        missing = [t for t in tickers if t not in fields]
         if missing:
             raise ValueError(f"price file missing tickers: {missing}")
-        rows = [[float(row[t]) for t in tickers] for row in reader]
-    prices = np.array(rows, dtype=float)
+        raw = list(reader)
+    prices = np.array([[float(row[t]) for t in tickers] for row in raw], dtype=float)
     if not np.all(np.isfinite(prices)) or np.any(prices <= 0):
         raise ValueError("prices must be finite and positive")
+    dates = tuple(row[fields[0]] for row in raw)
+    rf_col = np.array([float(row["RF"]) / 100 for row in raw]) if "RF" in fields else None
     total = prices.shape[0]
-    n_days = n_days or max(total - TRADING_DAYS, total // 2)
-    burn_in = total - n_days
+    if start is not None:
+        if start not in dates:
+            raise ValueError(f"start date {start} is not a row of {path}")
+        s = dates.index(start)
+        n_days = n_days or TRADING_DAYS * 2
+        if s < history or s + n_days > total:
+            raise ValueError(f"window {start} + {n_days} days needs {history} rows before it "
+                             f"and fits rows {history}..{total}")
+        lo, hi = s - history, s + n_days
+    else:
+        n_days = n_days or max(total - TRADING_DAYS, total // 2)
+        lo, hi = 0, total
+    burn_in = (hi - lo) - n_days
     if burn_in < 60:
         raise ValueError("need at least 60 history rows before the simulated window")
-    return MarketPath(prices=prices, regimes=np.full(total, -1), burn_in=burn_in)
+    return MarketPath(prices=prices[lo:hi], regimes=np.full(hi - lo, -1), burn_in=burn_in,
+                      dates=dates[lo:hi], rf_series=None if rf_col is None else rf_col[lo:hi])
 
 
 def save_prices_csv(path: str | Path, market: MarketPath, tickers: tuple[str, ...]) -> None:

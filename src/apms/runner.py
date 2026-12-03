@@ -17,12 +17,12 @@ from .universe import DEFAULT_UNIVERSE, ReferenceData, load_universe
 
 
 def run(cfg: SimConfig, clients_path: str | Path | None = None, universe_path: str | Path | None = None,
-        prices_path: str | Path | None = None) -> RunResult:
-    cfg, instruments, clients, market, scenario = prepare(cfg, clients_path, universe_path, prices_path)
+        prices_path: str | Path | None = None, start: str | None = None) -> RunResult:
+    cfg, instruments, clients, market, scenario = prepare(cfg, clients_path, universe_path, prices_path, start)
     return Orchestrator(cfg, ReferenceData(instruments), clients, market, scenario).run()
 
 
-def prepare(cfg: SimConfig, clients_path=None, universe_path=None, prices_path=None):
+def prepare(cfg: SimConfig, clients_path=None, universe_path=None, prices_path=None, start=None):
     """Build every input of a run once: config, instruments, clients, market path, scenario."""
     seeds = np.random.SeedSequence(cfg.seed).spawn(3)
     rng_clients, rng_scenario, rng_market = (np.random.default_rng(s) for s in seeds)
@@ -30,8 +30,12 @@ def prepare(cfg: SimConfig, clients_path=None, universe_path=None, prices_path=N
     ref = ReferenceData(instruments)
     clients = load_clients(clients_path) if clients_path else generate_clients(cfg.n_clients, rng_clients)
     if prices_path:
-        market = load_prices_csv(prices_path, ref.tickers, None)
+        market = load_prices_csv(prices_path, ref.tickers, cfg.n_days if start else None, start=start)
         cfg = replace(cfg, n_days=market.n_days)
+        if market.rf_series is not None:
+            # Evaluation only (Sharpe): the realised average rate over the window.
+            # The agents see the rate one day at a time through MarketFeed.rate().
+            cfg = replace(cfg, risk_free_rate=float(market.rf_series[market.burn_in:].mean()))
     scenario = build_scenario(cfg.scenario, clients, ref, cfg.n_days, rng_scenario)
     if prices_path:
         for day, shocks in scenario.price_shocks.items():
