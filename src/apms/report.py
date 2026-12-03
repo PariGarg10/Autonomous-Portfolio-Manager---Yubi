@@ -175,6 +175,7 @@ def write_html(summaries: list[dict], path: Path) -> None:
             ("Longest mandate escalation (days) / SLA", f"{streak} / {sla}", streak <= sla),
             ("Escalated days (mandate + liquidity)", ops["escalations"], None),
             ("Exceptions auto-cured", ops["passive_exceptions_cured"], None),
+            ("Agent failures (handled fail-closed)", ops.get("agent_failures", 0), None),
             ("Breach-days: rules-based / ignores-rules",
              f'{ops["rules_benchmark_eod_breach_days"]} / {ops["benchmark_eod_breach_days"]}', None),
             ("Sharpe: agents / rules-based", f'{comp["sharpe"]:.2f} / {rules["sharpe"]:.2f}', None),

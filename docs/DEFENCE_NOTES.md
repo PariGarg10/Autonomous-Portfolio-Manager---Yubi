@@ -24,7 +24,7 @@ and then asserts the booked state equals the approved one. Same inputs, determin
 **Q: What is a "silent breach" and why isn't the target simply zero breaches?**
 Some events make a mandate impossible. Example: a client's only allowed bonds get downgraded or sanctioned, so no portfolio
 satisfies every rule. Claiming zero breaches there would be a lie. So the guarantee is: every end-of-day breach must come
-with a same-day escalation. A breach without one is "silent" and fails the run. In the `random` scenario, 146 client-days were escalated (11 of them for liquidity, see item 10).
+with a same-day escalation. A breach without one is "silent" and fails the run. In the `random` scenario, 147 client-days were escalated (12 of them for liquidity, see item 10); each mandate escalation names its conflicting limits.
 The rules-based benchmark hit 119 on the same events, which proves the infeasibility comes from the events.
 
 **Q: What happens during an escalation?**
@@ -306,6 +306,156 @@ Very little at the default $51m firm. On seed 42:
 - The rules-based benchmark carries the same frictions, so the comparison is still fair.
 - Decision latency rose from about 3 ms to about 13 ms p50, because each decision now also checks the liquidity box.
 
+## Hardening: verifier, fail-closed faults, named conflicts, explain
+
+These four answer the hardest panel questions: "what if your core function is wrong?", "what if an agent crashes?",
+"why exactly did you escalate?" and "show me why it made that trade".
+
+### 1. Independent verifier (`src/apms/verifier.py`)
+
+**The problem it solves.** Compliance *simulates* a batch with `apply_batch` and Execution *books* it with the same
+function. That is what makes "approved = booked" bit-identical, but it is also a single point of failure. If
+`apply_batch` had a bug (say it forgot a fee), both agents would agree on the wrong answer. That is a
+**common-mode failure**, and agreement between them would prove nothing.
+
+**What was built**
+- A second implementation of the trade arithmetic and the mandate rules. It deliberately does not import
+  `transition.py` or `compliance.py`, reads only the raw instrument master, and uses a different style (scalar
+  loops, an explicit list of cash movements).
+- Execution runs it under the account lock, after the signature and state checks and *before* booking. It passes
+  its own copy of the client's mandate and today's participation allowance.
+- **HARD findings refuse the booking** (logged as `VERIFIER_REJECT`):
+  - ineligible buy (rating above the ceiling, sanctioned, excluded sector);
+  - selling more than is held;
+  - negative cash;
+  - settled cash going negative on any future date;
+  - an order above the participation limit;
+  - value conservation failure (NAV after ≠ NAV before + flow − costs);
+  - any **disagreement** with the post-trade state Compliance approved, beyond 1 part in 10⁹.
+- **SOFT findings** are mandate limits on the result (concentration, bands, reserve, risk score, holding
+  something unsuitable). They are reported, never blocking, because a remediation batch Compliance approved for
+  *reducing* a breach may still leave one.
+- `verifier_rejections` and `verifier_disagreements` are gated invariants: either above 0 fails the run. Both are 0 in
+  every scenario, over about 7,000 bookings per four-scenario run.
+
+| decision | why | alternative rejected |
+|---|---|---|
+| Written separately, no shared imports | Independence is the whole point: shared code means shared bugs | Calling `check_state` again: same code, same blind spots |
+| HARD vs SOFT | Trade validity must never be wrong; band breaches can be legitimately present after a remediation | Blocking on any mandate breach: would block the very trades that cure an escalated account |
+| 1e-9 relative tolerance | Two different but correct float orderings differ by ~1e-15; a real bug (a missing fee) is ~1e-4 | Exact equality: false alarms from harmless float ordering |
+| Inside Execution, before booking | The last gate before money moves; refusal means nothing happened | After booking: you would detect, not prevent |
+
+**How it is proven** (`tests/test_verifier.py`)
+- **Rule boundaries:** every rule is tested just inside (passes) and just outside (fails). For example, rating 4 at a ceiling of 4 passes and rating 5 fails; selling exactly the holding passes and 1e-9 more fails; $1 under the cash available passes and $1 over fails.
+- **Property test** (Hypothesis, 300 random compliant portfolios across all 5 profiles, with random trades):
+  - Every batch Compliance approves, the verifier also passes and agrees with (180 approvals).
+  - Every batch *signed without review* (a compromised Compliance) that the verifier flags, Execution refuses, and the account is untouched (96 cases).
+  - A guard test asserts both branches were really exercised. An earlier version had 0 approvals and was vacuous; I caught and fixed that.
+- **Mutation test:** a bug is injected into `apply_batch` (fees dropped on buys) for both Compliance and Execution. They agree with each other; the verifier disagrees, every batch is refused (0 bookings), and the invariant gate fails. This proves the cross-check catches real bugs.
+- **Compromised Compliance:** a signed but unreviewed CRYPTO buy for a balanced client is refused with `INELIGIBLE_BUY`.
+
+**Q: Isn't this just testing the code against itself?**
+No. It is a second implementation written in a different way, and the mutation test shows it catches a bug the
+first implementation can't see in itself. It is the same idea as N-version programming in avionics.
+
+**Q: What if the verifier itself has a bug?**
+Then it either raises false alarms, which are visible (the run fails, so they can't hide), or misses something the
+first implementation would also have to miss. For a wrong trade to get booked, both independent implementations
+must be wrong in the same way.
+
+**Q: Does it slow things down?**
+Not measurably: the four-scenario run is still about 22 s.
+
+### 2. Fault injection: the system fails closed (`tests/fault_injection/test_faults.py`)
+
+**What "fail closed" means here.** When something breaks:
+- nothing unapproved or unsuitable is booked;
+- an account in breach is escalated the same day (so never a silent breach);
+- the failure is in the ledger (`AGENT_FAILURE`, with the exception type only, so runs stay deterministic);
+- every other client carries on.
+
+| fault injected | what happens | design choice |
+|---|---|---|
+| Optimiser returns NaN / inf | PM's sanity check drops it; falls back to the LP point | Never trust a solver's output: check it is finite and inside the constraints |
+| ResearchAgent raises | Use the last valid forecast; if none yet (day 0), no trading that day (`no_forecast`) | Yesterday's forecast is still a reasonable estimate; no forecast at all means no basis to trade |
+| RiskAgent raises | Keep yesterday's risk state | Same reasoning |
+| Compliance unavailable | Nothing booked for that client (no approval, no trade); escalated if in breach | Never trade without approval |
+| Execution raises | Same: nothing more booked for that client today | Isolation per desk: one client's failure is not everyone's |
+| Crash after approval, before or after booking | Retry books once; a repeat is a no-op (idempotency) | At-least-once delivery is how real message buses behave |
+| Tampered HMAC (one character) | Refused; nothing booked | |
+| Same event delivered twice | Applied once; `DUPLICATE_EVENT_IGNORED` logged | De-duplicate on the event's full content (type and fields) |
+| Price row identical to yesterday's for all 20 instruments | Trading halted that day (`PRICE_FEED_STALE`); withdrawals carried; breaches escalated with cause `stale_prices` | A whole row unchanged is a stuck feed, not a market. Real data can have *one* fund unchanged for a day, so the rule is "every instrument", to avoid false halts |
+| A random agent killed at random moments (Hypothesis, 12 runs × 60 days × 5 clients) | Invariants hold; every failure is logged exactly once | |
+
+**Q: Why not retry a failed agent?**
+A retry that hits the same bug fails again, and one that hits a transient error may succeed with a stale view. The
+safe default for money is: do nothing today, tell a human if the account is in breach, try again tomorrow.
+Withdrawals are carried over, not lost.
+
+**Q: Did normal runs change?**
+No. The handlers only fire on failure. Normal runs book exactly the same trades as before (checked), with 0 agent failures.
+
+### 3. Named conflicts and the minimal relaxation (`src/apms/feasibility.py`)
+
+**Before:** "escalate" plus an amendment rule of thumb (raise the cap in 5pp steps, then lower floors...).
+**Now:** every mandate escalation says *which* limits conflict, *what* they run into, and the *smallest* change that fixes it.
+
+**How.** All mandate limits except suitability are linear, so feasibility is a linear program. Each relaxable limit
+gets an **elastic slack** variable (how far it may move), and the LP minimises the total slack (HiGHS). The single
+cap is one slack shared by all instruments. Risk-score slack is weighted 0.2, because it is in rating points,
+about 5× a weight.
+- Total slack 0 means feasible.
+- A limit with a positive slack is a **conflict**, and its slack is the **required relaxation**.
+- Limits that are tight at the optimum with a non-zero **shadow price** (dual value) are what it conflicts *with*.
+
+**Example from the `random` scenario.** A conservative client after downgrades:
+`CONCENTRATION limit=0.25 vs CLASS_FLOOR:fixed_income 0.500, ELIGIBILITY (3 of 20 instruments allowed) -> relax by 3pp`.
+In words: at least 50% must be in bonds, only 3 bond funds remain eligible, and each may hold at most 25%. After 5
+escalated days the review desk raises the cap from 25% to 28% (the old rule of thumb gave 30%).
+
+| decision | why | alternative rejected |
+|---|---|---|
+| Elastic-slack LP | Exact, fast (one LP), and the slacks *are* the answer | Trying relaxations one at a time (the old way): arbitrary order, not minimal |
+| L1 (total) minimal | Simple and interpretable ("move these limits by this much in total") | Minimising the *number* of changed limits: a mixed-integer problem; harder to explain |
+| Same buffers as the PM | "Feasible" means exactly what the optimiser means; a property test checks they agree on 150 random mandates | Diagnosing at buffer 0: it would sometimes say "feasible" when the PM can't find a target |
+| Amendment at the PM's normal 2pp buffer | The amended mandate leaves room to trade; at buffer 0 it would sit on the limit and re-breach the next day (the zero-buffer bug from the AI log) | Exact buffer-0 relaxation |
+| Suitability never relaxed | Ratings, sanctions and exclusions are client-protection rules, not preferences | |
+
+**Proven by** `tests/test_feasibility.py`:
+- A floor of 30% against a ceiling of 20% needs exactly the 10pp gap.
+- Relaxing by 90% of the reported amount is *not* enough (so it is minimal); the full amount is enough.
+- Excluding every equity sector names `CLASS_FLOOR:equity`, against `ELIGIBILITY`.
+- Property test: the diagnosis always agrees with the optimiser's LP, and its fix always works.
+- Escalations, amendments and onboarding rejections all carry the conflicts.
+
+**Q: Is the minimal relaxation unique?**
+Not always. For example, "lower the equity floor 5pp" and "raise the cash ceiling 5pp" can cost the same. The LP
+picks one deterministically (same inputs, same answer). In production a human chooses; the report shows the
+conflicting limits so they can.
+
+**Q: What about the volatility target?**
+In this system it is a soft target (the RiskAgent's budget), not a compliance rule. If it can't be met, the PM falls
+back to the minimum-variance portfolio, so it never makes a mandate infeasible.
+
+### 4. Explainable decisions (`src/apms/explain.py`)
+
+**Reason codes.** Every order in an `EXECUTED` ledger entry carries a reason code:
+- forced sales: `SANCTIONED`, `DOWNGRADE_UNSUITABLE`, `EXCLUDED_SECTOR`, `CONCENTRATION_CURE`, `LIQUIDITY_CURE`;
+- cash flows: `INITIAL_FUNDING`, `CASH_FLOW_IN`, `CASH_FLOW_OUT`;
+- cures and re-optimisations: `BAND_CURE`, `PROFILE_CHANGE`, `RISK_BUDGET`, `REFERENCE_CHANGE`;
+- routine: `DRIFT_REBALANCE`, `SCHEDULED_REBALANCE`, `REBALANCE`.
+
+Each order also records its weight before and after, and the entry records the holdings after the trade. The codes
+are taken from decision data (the trigger and the rules the pre-trade state broke); no text is generated, so the
+ledger stays deterministic (tested: same seed, same ledger head).
+
+**Demo:** `python -m apms explain --ledger out/adversarial/audit_ledger.jsonl --client C004 --day 151`. C004 is a
+profile-4 client (rating ceiling 4). On day 151 CORP_HY is downgraded to 5; C004 sells it that same day
+(`DOWNGRADE_UNSUITABLE`, 0.34% → 0%) and re-optimises the rest (`REFERENCE_CHANGE`).
+
+**Test:** after a CORP_IG downgrade, every conservative client that held it sells it the same day with
+`DOWNGRADE_UNSUITABLE` and ends at 0%. Balanced clients, whose ceiling allows it, keep it.
+
 ## Engineering questions
 
 **Q: Reproducibility?**
@@ -314,7 +464,7 @@ Very little at the default $51m firm. On seed 42:
 - BLAS threads are set to 1, which is also 8× faster for small matrices.
 
 **Q: How is it tested?**
-- 102 tests at 95% coverage: unit tests, Hypothesis property tests (random forecasts against every profile), edge cases
+- 144 tests at 96% coverage: unit tests, Hypothesis property tests (random forecasts against every profile), edge cases
   (300% deposit, 99% withdrawal, −95% crash, universe collapse) and end-to-end invariant tests.
 - CI runs ruff, the tests with a 90% coverage floor, and the Docker run under a 180 s timeout.
 
@@ -341,3 +491,5 @@ For each: what the symptom was, how you found it, and the fix.
 1. `.\run.ps1` (or `./run.sh`), then open `out\report.html`. Show the green invariant tiles, the three-line chart and the calibration chart.
 2. Open `out\adversarial\audit_ledger.jsonl` and find a `REJECTED` entry: Compliance saying no.
 3. `python -m apms verify-ledger out\adversarial\audit_ledger.jsonl` prints valid. Edit one character and run it again: invalid.
+4. `python -m apms explain --ledger out\adversarial\audit_ledger.jsonl --client C004 --day 151`: CORP_HY is downgraded and C004 sells it the same day, with reason `DOWNGRADE_UNSUITABLE`.
+5. In `out\random\audit_ledger.jsonl`, find a `MANDATE_AMENDED` entry: it names the conflict and the minimal change (cap 25% → 28%).

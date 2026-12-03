@@ -14,10 +14,14 @@ reproduces them exactly (except wall-clock times).
 | `make scale` (50 and 500 clients, single and sharded) | 4 | 0 | 0 | not checked |
 | `python -m apms.capacity` (frictionless, 1×, 10×, 100×, 1000× firm size) | 5 | 0 | 0 | not checked |
 | `make real` (2 real windows × 2 event sets) | 4 | 0 | 0 | valid |
+| fault-injection suite (11 tests incl. 12 random agent kills) | 23 | 0 | 0 | valid |
+
+`make run` also gates on: 0 orders above the participation limit, 0 independent-verifier rejections or disagreements
+(7,295 batches checked), and no mandate escalation longer than the 5-day SLA. Any of these failing prints FAIL.
 
 In the `random` scenario some events leave a mandate with no compliant portfolio at all. Those days
-are escalated the same day (146 escalated client-days on seed 42, of which 11 were liquidity escalations, see §9), remediated, and after the 5-day SLA
-the review desk amends the mandate (27 amendments). The rules-based benchmark hits the same wall
+are escalated the same day (147 escalated client-days on seed 42, of which 12 were liquidity escalations, see §9; every mandate escalation names its conflicting limits, see §10), remediated, and after the 5-day SLA
+the review desk applies the minimal relaxation (27 amendments; longest escalation exactly the 5-day SLA). The rules-based benchmark hits the same wall
 (119 escalated client-days), which shows the infeasibility comes from the events, not from the agents.
 
 ## 2. Seed 42 (`make run`, `out/report.html`)
@@ -248,3 +252,55 @@ Tests (`tests/test_execution_realism.py`, 13 tests):
 - **Settlement:** T+1 cash and withdrawals, and the mixed-cycle overdraft refusal.
 - **Liquidity:** a sanction in a market 1000× less liquid is sold over several days, escalated with cause `liquidity`, with no amendment and no silent breach.
 - **Capacity and modes:** impact rises with firm size; frictionless mode still works; withdrawals are fully paid.
+
+## 10. Hardening: independent verifier, fault injection, named conflicts, explain
+
+**Independent verifier** (`src/apms/verifier.py`, `tests/test_verifier.py`, 16 tests).
+A second implementation of the trade arithmetic and the mandate rules. It shares no code with
+`transition.py` or `compliance.py` and checks every batch inside Execution, before it is booked.
+
+| check | result |
+|---|---|
+| batches verified in `make run` (4 scenarios) | 7,295 (1,500 / 1,781 / 1,985 / 2,029) |
+| HARD rejections / disagreements with Compliance's approved state | 0 / 0 |
+| property test: random compliant portfolios × random trades (300 examples) | 180 approved and agreed; 96 signed-without-review batches flagged HARD and refused |
+| mutation test: fees dropped from `apply_batch` in both Compliance and Execution | Compliance and Execution agree with each other; verifier disagrees on every batch, 0 bookings, invariant gate FAILS |
+| compromised Compliance signs an ineligible CRYPTO buy | refused (`INELIGIBLE_BUY`), account untouched |
+| wall-clock cost | none measurable (`make run` still ≈ 22 s) |
+
+**Fault injection** (`tests/fault_injection/test_faults.py`, 11 tests). Each test breaks one part
+of the system and checks it *fails closed*: nothing unapproved or unsuitable is booked, an account
+in breach is escalated the same day, the failure is logged (`AGENT_FAILURE`), other clients carry on.
+
+| fault | observed |
+|---|---|
+| optimiser returns NaN / inf | PM falls back to the LP point; no NaN reaches an order or account |
+| ResearchAgent raises on days 10–14 | last valid forecast used; 5 `AGENT_FAILURE` entries |
+| ResearchAgent raises on day 0 | no trading on day 0 (escalated, cause `no_forecast`); funded on day 1 |
+| RiskAgent raises for 10 days | yesterday's risk state kept |
+| Compliance down for one client, days 0–5 | that client books nothing on days 0–5; others trade normally |
+| Execution raises on calls 0, 3, 10 | those batches not booked, 3 `AGENT_FAILURE` entries, breaches escalated |
+| crash after approval, retried | booked exactly once (idempotent) |
+| one character of the HMAC changed | refused, nothing booked |
+| every event delivered twice | final NAVs identical to single delivery; `DUPLICATE_EVENT_IGNORED` logged |
+| price feed stuck for days 20–22 | trading halted (`PRICE_FEED_STALE`); a withdrawal requested on day 21 is paid from day 23 |
+| random agent killed at random calls (Hypothesis, 12 runs) | 0 silent breaches, 0 unsuitable / unapproved bookings, every failure logged once |
+
+In normal runs `agent_failures` is 0 and the booked trades are identical to the version without
+these handlers.
+
+**Named conflicts and the minimal relaxation** (`src/apms/feasibility.py`, `tests/test_feasibility.py`, 9 tests).
+An elastic-slack LP finds which mandate limits conflict, what they conflict with (from the dual
+values) and the smallest total relaxation that makes the mandate feasible again.
+- Seed 42, `random`: 135 mandate escalations, every one carrying its named conflicts; 27 amendments, each the minimal relaxation at the PM's operating buffer.
+- Example: `CONCENTRATION limit=0.25 vs CLASS_FLOOR:fixed_income 0.500, ELIGIBILITY (3 of 20 instruments allowed)`; the review desk raised the cap from 25% to 28% (the earlier fixed-step rule gave 30%).
+- Property test (150 random mandates): the diagnosis agrees with the optimiser's own LP every time, and the amendment it proposes is always feasible. Relaxing by 90% of the reported amount is not enough (minimality).
+- Onboarding rejections name the conflict too (e.g. a profile-3 client excluding every equity sector: `CLASS_FLOOR:equity` against `ELIGIBILITY`).
+
+**Explainable decisions** (`src/apms/explain.py`, `tests/test_explain.py`, 4 tests).
+Every booked order carries a reason code (`DOWNGRADE_UNSUITABLE`, `SANCTIONED`, `CASH_FLOW_OUT`,
+`BAND_CURE`, `DRIFT_REBALANCE`, …) with its weight before and after, and every booking records the
+holdings after it. `python -m apms explain --ledger out/adversarial/audit_ledger.jsonl --client C004 --day 151`
+reconstructs that client's day from the ledger alone: CORP_HY is downgraded to 5, above C004's
+ceiling of 4, and is sold the same day (`DOWNGRADE_UNSUITABLE`, 0.34% → 0%).
+Same seed, same ledger head hash (tested).

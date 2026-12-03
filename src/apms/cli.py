@@ -5,6 +5,7 @@
   python -m apms run-real  [--out out/real]   real ETF prices, 2020-21 and 2022-23, two event sets
   python -m apms generate-data --out data
   python -m apms verify-ledger out/adversarial/audit_ledger.jsonl
+  python -m apms explain --ledger out/adversarial/audit_ledger.jsonl --client C017 --day 212
 
 Exit code is 1 if any hard invariant fails (silent breach, unsuitable trade,
 unapproved booking, order above the participation limit, mandate escalation
@@ -138,6 +139,10 @@ def main(argv: list[str] | None = None) -> int:
     rr.set_defaults(out="out/real", prices="data/real/prices.csv", clients="data/clients.json")
     v = sub.add_parser("verify-ledger", help="verify an audit ledger's hash chain")
     v.add_argument("path")
+    ex = sub.add_parser("explain", help="one client's day from the audit ledger: events, decisions, reasons")
+    ex.add_argument("--ledger", required=True)
+    ex.add_argument("--client", required=True)
+    ex.add_argument("--day", type=int, required=True)
 
     args = p.parse_args(argv)
     if args.cmd == "run-all":
@@ -150,6 +155,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args, [], jobs)
     if args.cmd == "generate-data":
         return cmd_generate(args)
+    if args.cmd == "explain":
+        from .explain import cmd_explain
+
+        return cmd_explain(args.ledger, args.client, args.day)
     return cmd_verify(args)
 
 

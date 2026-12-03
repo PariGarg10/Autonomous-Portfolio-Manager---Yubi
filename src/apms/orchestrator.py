@@ -53,6 +53,7 @@ from .agents.risk import RiskAgent
 from .clients import ClientSpec, rebase_mandate
 from .config import SimConfig
 from .domain import INVESTABLE_CLASSES, Mandate, Side
+from .explain import holdings_snapshot, order_reasons
 from .feasibility import diagnose, minimal_amendment
 from .ledger import AuditLedger
 from .market import TRADING_DAYS, MarketFeed, MarketPath
@@ -623,7 +624,8 @@ class Orchestrator:
                     self._log(t, "REJECTED", cid, method="remediation",
                               violations=[str(v) for v in r.violations])
                 else:
-                    if not self._book(t, b, r.approved, prices, "remediation", reasons, cap):
+                    why = reasons + (["liquidity_cure"] if cause == "liquidity" else [])
+                    if not self._book(t, b, r.approved, prices, "remediation", why, cap):
                         return 0.0
                     b.target = x[:-1]
                     return f
@@ -632,6 +634,8 @@ class Orchestrator:
     def _book(self, t, b: ClientBook, batch, prices, method, reasons, cap=None) -> bool:
         """Book an approved batch. Returns False (nothing booked) if Execution's independent
         verifier refuses it: the system fails closed and the refusal fails the run's gate."""
+        pre_units, pre_cash = b.account.units.copy(), b.account.cash
+        pre_violations = check_state(pre_units, pre_cash, prices, b.mandate, self.ref)
         try:
             res = self.execution.execute(batch, b.account, b.mandate, cap)
         except VerifierRejection as e:
@@ -657,7 +661,10 @@ class Orchestrator:
                   digest=batch.digest, cash_flow=round(batch.cash_flow, 6),
                   orders=[[self.ref.tickers[o.instrument], o.side.value, round(o.units, 8)]
                           for o in batch.orders],
-                  costs=round(res.costs, 6), impact_costs=round(res.impact_costs, 6))
+                  costs=round(res.costs, 6), impact_costs=round(res.impact_costs, 6),
+                  order_reasons=order_reasons(batch.orders, pre_units, pre_cash, res.units, res.cash, prices,
+                                              b.mandate, self.ref, reasons, pre_violations, batch.cash_flow),
+                  holdings_after=holdings_snapshot(res.units, res.cash, prices, self.ref))
         return True
 
     # -------------------------------------------------------------- benchmark

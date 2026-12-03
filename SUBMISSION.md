@@ -5,27 +5,28 @@
 **Target Commit Hash:** _[SHA of the final commit]_
 
 ## 1. Problem Definition
-Fifty clients each hold an Investment Policy Statement (suitability, exclusions, concentration, bands, liquidity, risk score). Agents manage them for 504 days through crashes, downgrades, sanctions and cash flows. Some events leave a mandate with no compliant portfolio at all, so the invariant is: **never an unsuitable trade, never a silent breach**.
+Fifty clients each hold an Investment Policy Statement (suitability, exclusions, concentration, bands, liquidity, risk score). Agents manage them for 504 days through crashes, downgrades, sanctions, cash flows. Some events leave a mandate unsatisfiable, so the invariant is: **never an unsuitable trade, never a silent breach**.
 
 ## 2. Solution Approach with Use Case
 1. Onboarding rejects unsatisfiable mandates.
 2. Daily: mark to market, apply events, rebalance.
 3. The PM proposes; only Compliance approves; Execution books only signed batches.
 4. Example: CORP_IG is downgraded; Conservative books sell it **the same day**.
-5. Infeasible mandate: escalate, remediate; after 5 days a review desk amends it.
+5. Infeasible mandate: escalate naming the conflicting limits; after 5 days a review desk applies the minimal relaxation (elastic-slack LP).
 
-**Trade-off:** risk control over alpha. Targets sit 2pp inside limits.
+**Trade-off:** risk control over alpha; targets sit 2pp inside limits.
 
 ## 3. User Interface
-`./run.sh` or `.\run.ps1` produces `out/report.html`: invariant tiles, growth against benchmarks, calibration, per-client table. Every decision goes to a hash-chained ledger.
+`./run.sh` or `.\run.ps1` produces `out/report.html`: invariant tiles, benchmarks, calibration, per-client table. Every decision goes to a hash-chained ledger; `python -m apms explain` reconstructs any client-day with per-order reason codes.
 
 ## 4. System Architecture & Technical Approach
 - **Formulation:** max μᵀw − γ/2·wᵀΣw − κ‖x−x₀‖², s.t. linear mandate constraints (eligibility, bands, liquidity, risk score) and vol budget wᵀΣw ≤ σ².
 - **Solvers:** SLSQP, then min-variance, then a HiGHS LP point, with thinning buffers.
-- **Estimation:** Ledoit-Wolf shrinkage, EWMA vol, Student-t VaR with estimated tail dof.
-- **Market:** 4-factor, 3-regime Markov model with t(5) shocks, or real prices.
-- **Execution:** square-root impact, 10%-of-volume cap (a Compliance rule), T+1 settlement. Forced sales too big for a day escalate as *liquidity*, sold at maximum pace.
+- **Estimation:** Ledoit-Wolf, EWMA vol, Student-t VaR.
+- **Market:** 4-factor, 3-regime model with t(5) shocks, or real prices.
+- **Execution:** square-root impact, 10%-of-volume cap (a Compliance rule), T+1 settlement. Oversized forced sales escalate as *liquidity*.
 - **Single source of truth:** one pure `apply_batch()` simulates (Compliance) and books (Execution): approved state equals booked state bit for bit. HMAC plus digest rejects forged or stale batches.
+- **Independent verifier:** a second implementation, sharing no code, re-checks every batch before booking; disagreement refuses it. A mutation test (fees dropped from `apply_batch`) proves it catches common-mode bugs.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 **Guaranteed:**
@@ -33,9 +34,11 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 - every end-of-day breach has a same-day escalation; mandate escalations last at most the 5-day SLA;
 - the ledger chain is intact and replay is deterministic.
 
-**Concurrency:** desks run on threads (and processes), bit-identical for any count. Compliance signs the account-state hash; Execution books under per-account locks, rejects stale approvals, ignores re-deliveries. 32 racing threads: no account trades twice.
+**Concurrency:** desks run on threads or processes, bit-identical for any count. Compliance signs the account-state hash; Execution books under per-account locks, rejects stale approvals, ignores re-deliveries.
 
-**Tested** (102 tests, 95% coverage, Hypothesis, CI): forged batches, 300% deposits, 99% withdrawals, −95% crash, sanctions, lookahead, settlement overdraft, ledger tampering.
+**Fails closed** (fault injection): crashed agents, NaN solvers, stale feeds, duplicate events: nothing unapproved booked, breaches still escalated.
+
+**Tested** (144 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, lookahead, ledger tampering.
 
 ## 6. Empirical Benchmarks
 50 clients, 504 days, fees 2–50 bps plus impact. **Fair benchmark:** rules-based model portfolio, same compliance gate, events and frictions, no research/risk/optimiser agents. Medians over 10 unseen seeds, agents vs benchmark, paired Wilcoxon p (`make bench`):
@@ -49,11 +52,11 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 
 Sharpe n.s. All 40 runs: 0 silent breaches, 0 unsuitable trades.
 
-- **Risk-matched** (benchmark de-levered to agents' vol, seed-42 crash): drawdown 8.4% vs 9.4%, CAGR 13.6% vs 10.7%; 44/50 clients lower drawdown.
-- **Calibration:** standardised-return std 0.96–1.04; VaR99 passes Kupiec for 50/50 clients in every scenario.
-- **Ablation:** without the RiskAgent crash drawdown rises 12.1%→12.9% (p=.004); without the vol target Sharpe falls (p=.01). Momentum adds nothing (reported, not tuned).
-- **Honest loss:** in calm markets the rules-based mix earns a higher Sharpe (0.45 vs 0.38).
-- **Capacity** (firm 1×–1000×): impact under 1.5 bps up to $0.5bn; from $5bn liquidity binds (withdrawals paid in instalments); at $51bn Sharpe 1.26→1.01. Zero breaches at every size.
+- **Risk-matched** (benchmark de-levered to agents' vol, seed-42 crash): drawdown 8.4% vs 9.4%, CAGR 13.6% vs 10.7%.
+- **Calibration:** VaR99 passes Kupiec for 50/50 clients in every scenario.
+- **Ablation:** without the RiskAgent crash drawdown rises 12.1%→12.9% (p=.004); without the vol target Sharpe falls (p=.01).
+- **Honest loss:** calm markets: rules-based Sharpe higher (0.45 vs 0.38).
+- **Capacity** (firm 1×–1000×): impact under 1.5 bps up to $0.5bn; from $5bn liquidity binds; at $51bn Sharpe 1.26→1.01. Zero breaches at every size.
 - **Real prices** (ETF proxies, 2020-21, 2022-23; untuned): 0 breaches; 50/50 within vol target vs 1/50. Loss: 2020-21 lags at equal risk (late re-risking); VaR99 breaches ~2%.
 
 ## 7. Trade-Off Analysis & Scalability
@@ -61,14 +64,13 @@ Sharpe n.s. All 40 runs: 0 silent breaches, 0 unsuitable trades.
 
 **Bottlenecks:**
 - SLSQP is ~80% of runtime; next: OSQP.
-- 10× universe: covariance O(n²), solves O(n³); fix: factor covariance.
-- Daily loop: verifiable, but no intraday execution (VWAP).
+- 10× universe: O(n³) solves; fix: factor covariance.
+- Daily loop: no intraday execution (VWAP).
 
 ## 8. AI Assistance Audit Log
-Built with Claude Code. Flaws it introduced, which I diagnosed and fixed:
-1. **Zero-buffer fallback:** costs pushed weights over limits (240 escalations). Fixed: non-zero buffer.
+Built with Claude Code. Flaws it introduced, which I fixed:
+1. **Zero-buffer fallback:** costs pushed weights over limits. Fixed: non-zero buffer.
 2. **Scalar breach metric:** keeping an unsuitable bond scored "better". Fixed: lexicographic comparison, suitability first.
-3. **Mis-calibration:** equity premium too low. Recalibrated.
-4. **Non-determinism:** wall-clock time in the hash chain. Removed.
-5. **Normal VaR** under-predicted tails; now Student-t with Kupiec tests.
-6. **Refused deposits:** under volume caps, deposits were deferred for weeks. Fixed: credit on arrival.
+3. **Non-determinism:** wall-clock time in the hash chain. Removed.
+4. **Normal VaR** under-predicted tails; now Student-t with Kupiec tests.
+5. **Vacuous property test:** random portfolios were never compliant, so 0 approvals were checked. Fixed: compliant starts plus a guard test.

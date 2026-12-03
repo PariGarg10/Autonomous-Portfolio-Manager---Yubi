@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 102-test suite (unit, property-based, edge-case, concurrency, execution-realism, analytics and end-to-end invariant tests; about 5 minutes; 95% line coverage) with:
+Run the 144-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
 
 ```bash
 make test
@@ -107,10 +107,15 @@ a price CSV with one column per ticker (the leading rows are history visible to 
                                                              │ ApprovedBatch
                                                       ┌──────▼──────────────┐
                                                       │ ExecutionAgent      │ verifies signature, digest and
-                                                      └──────┬──────────────┘ state; books at the close
-                                                             │
+                                                      │  + Independent      │ state; the separately written
+                                                      │    Verifier         │ verifier re-derives the trade and
+                                                      └──────┬──────────────┘ refuses it on any HARD finding;
+                                                             │                books at the close
                                               end-of-day independent re-audit -> AuditLedger (hash chain)
 ```
+
+No single agent can both decide and execute: the PM proposes but cannot approve, Compliance approves
+but cannot book, Execution books only what Compliance signed *and* its own verifier re-derives.
 
 The daily cycle is in `src/apms/orchestrator.py`:
 
@@ -119,8 +124,10 @@ The daily cycle is in `src/apms/orchestrator.py`:
 3. **Risk:** RiskAgent flags a stressed regime (21-day realised vol more than 1.6× its 1-year level) and per-client drawdowns beyond tolerance. Each flag cuts the client's vol budget.
 4. **Triggers:** a client is rebalanced if any of these applies: scheduled review (every 21 days, staggered across clients), cash flow, a passive exception (price drift or an event broke a limit), drift above 5% from target, a risk-state flip, or a mandate or reference-data change.
 5. **Rebalance:** the PM yields candidates best first: mean-variance, then min-variance, then a feasible LP point, each repeated with thinner safety buffers. The first candidate whose simulated post-trade state Compliance approves is executed. Trades book at the close, so the approved state is exactly the end-of-day state.
-6. **No compliant portfolio exists:** the case is **escalated** and the account is *remediated*. Compliance approves a batch only if it has no unsuitable buys and strictly reduces the breach, measured suitability first, then limits. After 5 escalated days a simulated review desk applies the smallest documented mandate amendment. It never relaxes suitability.
+6. **No compliant portfolio exists:** the case is **escalated** with the conflicting limits named (`feasibility.py`, e.g. *fixed-income floor 50% vs only 3 eligible bond funds at a 25% cap → raise the cap 3pp*) and the account is *remediated*. Compliance approves a batch only if it has no unsuitable buys and strictly reduces the breach, measured suitability first, then limits. After 5 escalated days a simulated review desk applies exactly that minimal relaxation. It never relaxes suitability.
 7. **End of day:** an independent compliance re-audit of every account. An unexplained violation counts as a *silent breach* and fails the run.
+
+If any agent fails (an exception, NaN output, a stuck price feed), the system **fails closed**: nothing unapproved is booked, an account in breach is escalated the same day, and the failure is in the ledger. See *Fault tolerance* below.
 
 ### Mandate rules (`agents/compliance.py`)
 
@@ -147,6 +154,45 @@ Lower risk is partly just holding less risk, so the report also scales the rules
 - **Risk-model calibration:** every day the system records each client's ex-ante volatility and a Student-t VaR, then scores them against the next day's return. The std of the standardised return is 0.96–1.04 (1 is perfect), and VaR99 passes the Kupiec test for 50 of 50 clients in every scenario.
 - **Ablation** (`make ablation`): the RiskAgent and the vol target each reduce crash drawdown significantly. The momentum signal adds nothing; this is reported, not tuned away.
 - **Scale** (`make scale`): 500 clients × 504 days run in 53 s on 4 processes (4.1× faster than one), with results bit-identical to a single process.
+
+### Independent verifier (`verifier.py`)
+
+Compliance and Execution share one transition function, so a bug in it would be a *common-mode* failure that both
+agree on. Before every booking, Execution runs a second, separately written implementation (it imports neither
+`transition.py` nor `compliance.py`). It re-derives units, cash, fees, impact and settlement, and checks value
+conservation and trade validity.
+- **HARD findings refuse the booking** and are logged as `VERIFIER_REJECT`. They cover ineligible buys, overselling, negative cash, settlement overdrafts, the participation limit, conservation, and any disagreement with the state Compliance approved, beyond 1 part in 10⁹.
+- **SOFT findings** are mandate limits, reported only. A remediation trade may legitimately leave one in place.
+- **Proof that it works:** a mutation test injects a bug into the shared transition (fees dropped on buys). Compliance and Execution still agree with each other; only the verifier notices, every booking is refused, and the run fails its gate.
+- **Property test:** over 300 random cases, the verifier agrees with every batch Compliance approves, and Execution refuses every unreviewed batch the verifier flags.
+
+### Fault tolerance: fail closed (`tests/fault_injection/`)
+
+| injected fault | behaviour |
+|---|---|
+| optimiser returns NaN/inf | rejected by a sanity check; the PM falls back to the LP point |
+| ResearchAgent raises | the last valid forecast is used; with none yet, no trading that day |
+| RiskAgent raises | yesterday's risk state is kept |
+| Compliance or Execution raises | nothing more is booked for that client that day; escalated if in breach; other clients unaffected |
+| crash between approval and booking | the retry books once; a repeat delivery is a no-op |
+| tampered signature | refused, nothing booked |
+| the same event delivered twice | applied once (`DUPLICATE_EVENT_IGNORED`) |
+| price row identical to yesterday's (stuck feed) | trading halted until it refreshes; withdrawals carried over |
+| a random agent killed at random moments (Hypothesis) | 0 unsuitable trades, 0 unapproved bookings, 0 silent breaches, valid ledger |
+
+### Explain any decision (live demo)
+
+Every order in the ledger carries a reason code taken from the decision data, for example `DOWNGRADE_UNSUITABLE`,
+`SANCTIONED`, `CASH_FLOW_OUT`, `BAND_CURE` or `RISK_BUDGET`. The full list is in `src/apms/explain.py`. Each order
+also records its weight before and after, and the holdings after the trade.
+
+```bash
+python -m apms explain --ledger out/adversarial/audit_ledger.jsonl --client C004 --day 151
+```
+
+This prints the client's mandate history, opening holdings, market events, every proposal Compliance rejected, any
+escalation with its named conflicts, and each executed order with its reason and ledger hash. Example: on day 151
+CORP_HY is downgraded to rating 5, and C004 (profile 4, ceiling 4) sells it the same day with `DOWNGRADE_UNSUITABLE`.
 
 ### Concurrency: parallel desks, no double trading
 
@@ -223,8 +269,11 @@ src/apms/
   ablation.py        one-agent-off study
   scale.py           measured throughput and sharding check
   capacity.py        the same strategy at 1x-1000x firm size: impact, liquidity escalations
+  verifier.py        independent re-derivation of every batch before booking (HARD/SOFT findings)
+  feasibility.py     elastic-slack LP: named conflicts and the minimal mandate relaxation
+  explain.py         per-order reason codes and the `explain` command
   fetch_real.py      downloads data/real/prices.csv (ETF proxies + T-bill rate) from Yahoo Finance
-tests/               unit, property-based (Hypothesis), edge-case and end-to-end invariant tests
+tests/               unit, property-based (Hypothesis), edge-case, fault-injection and end-to-end invariant tests
 data/                sample evaluation book (50 clients), universe, simulated prices
 data/real/           real ETF prices 2018-12 .. 2024-03 and SOURCE.json (proxy mapping, provenance)
 run.sh, run.ps1      one-command entry points (Linux/macOS, Windows)
