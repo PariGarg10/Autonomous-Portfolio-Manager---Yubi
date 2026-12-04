@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     table = summarise(rows, scenarios)
     print(json.dumps(table, indent=2))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps({"summary": table, "runs": rows}, indent=2))
+    Path(a.out).write_text(json.dumps({"summary": table, "runs": rows}, indent=2), encoding="utf-8")
     return 0
 
 

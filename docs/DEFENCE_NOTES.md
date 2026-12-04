@@ -464,7 +464,7 @@ profile-4 client (rating ceiling 4). On day 151 CORP_HY is downgraded to 5; C004
 - BLAS threads are set to 1, which is also 8× faster for small matrices.
 
 **Q: How is it tested?**
-- 144 tests at 96% coverage: unit tests, Hypothesis property tests (random forecasts against every profile), edge cases
+- 145 tests at 96% coverage: unit tests, Hypothesis property tests (random forecasts against every profile), edge cases
   (300% deposit, 99% withdrawal, −95% crash, universe collapse) and end-to-end invariant tests.
 - CI runs ruff, the tests with a 90% coverage floor, and the Docker run under a 180 s timeout.
 

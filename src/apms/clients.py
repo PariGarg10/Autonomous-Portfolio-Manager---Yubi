@@ -149,7 +149,7 @@ def clients_to_json(clients: list[ClientSpec]) -> list[dict]:
 
 
 def load_clients(path: str | Path) -> list[ClientSpec]:
-    rows = json.loads(Path(path).read_text())
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))
     out = []
     seen = set()
     for r in rows:

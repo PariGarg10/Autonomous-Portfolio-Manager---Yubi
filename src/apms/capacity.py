@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     for r in rows:
         print(json.dumps(r))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps(rows, indent=2))
+    Path(a.out).write_text(json.dumps(rows, indent=2), encoding="utf-8")
     ok = all(r["silent_breach_days"] == 0 and r["unsuitable_trades"] == 0
              and r["participation_breaches"] == 0 for r in rows)
     return 0 if ok else 1

@@ -38,7 +38,7 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 
 **Fails closed** (fault injection): crashed agents, NaN solvers, stale feeds, duplicate events: nothing unapproved booked, breaches still escalated.
 
-**Tested** (144 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, lookahead, ledger tampering.
+**Tested** (145 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, lookahead, ledger tampering.
 
 ## 6. Empirical Benchmarks
 50 clients, 504 days, fees 2–50 bps plus impact. **Fair benchmark:** rules-based model portfolio, same compliance gate, events and frictions, no research/risk/optimiser agents. Medians over 10 unseen seeds, agents vs benchmark, paired Wilcoxon p (`make bench`):

@@ -43,7 +43,7 @@ def write_run(res: RunResult, out: Path, label: str | None = None) -> dict:
     agg = aggregate(res, rows)
     res.ledger.write(out / "audit_ledger.jsonl")
     public_rows = [{k: _num(v) for k, v in r.items() if not k.startswith("_")} for r in rows]
-    with open(out / "client_metrics.csv", "w", newline="") as fh:
+    with open(out / "client_metrics.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=list(public_rows[0].keys()))
         w.writeheader()
         w.writerows(public_rows)
@@ -70,7 +70,7 @@ def write_run(res: RunResult, out: Path, label: str | None = None) -> dict:
                         for k, v in agg.items() if not k.startswith("_")},
         "rejected_clients": res.rejected_clients,
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=_num))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=_num), encoding="utf-8")
     summary["_index"] = [float(x) for x in agg["_index"]]
     summary["_bench_index"] = [float(x) for x in agg["_bench_index"]]
     summary["_rules_index"] = [float(x) for x in agg["_rules_index"]]
@@ -265,4 +265,4 @@ between it and the agent system is the value those agents add. The <b>static por
 and never checks the rules, showing what happens without a compliance layer.</p>
 {"".join(sections)}
 </body></html>"""
-    path.write_text(doc)
+    path.write_text(doc, encoding="utf-8")

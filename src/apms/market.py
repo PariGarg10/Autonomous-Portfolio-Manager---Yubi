@@ -180,7 +180,7 @@ def load_prices_csv(path: str | Path, tickers: tuple[str, ...], n_days: int | No
     the window are dropped, so they cannot leak. An optional ``RF`` column (annual
     percent, e.g. the T-bill yield) becomes the cash rate, revealed one day at a time.
     """
-    with open(path, newline="") as fh:
+    with open(path, newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
         fields = reader.fieldnames or []
         missing = [t for t in tickers if t not in fields]
@@ -213,7 +213,7 @@ def load_prices_csv(path: str | Path, tickers: tuple[str, ...], n_days: int | No
 
 
 def save_prices_csv(path: str | Path, market: MarketPath, tickers: tuple[str, ...]) -> None:
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["day", *tickers])
         for t, row in enumerate(market.prices):

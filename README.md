@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 144-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
+Run the 145-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
 
 ```bash
 make test

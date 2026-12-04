@@ -12,7 +12,7 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
         python -m venv .venv
         .\.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements.lock
     }
-    $env:PYTHONPATH = "src"; $env:OMP_NUM_THREADS = "1"; $env:OPENBLAS_NUM_THREADS = "1"
+    $env:PYTHONPATH = "src"; $env:PYTHONUTF8 = "1"; $env:OMP_NUM_THREADS = "1"; $env:OPENBLAS_NUM_THREADS = "1"
     .\.venv\Scripts\python -m apms run-all --clients data/clients.json --out out @args
 }
 $code = $LASTEXITCODE

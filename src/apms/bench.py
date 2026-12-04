@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(table, indent=2))
     from pathlib import Path
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps({"summary": table, "runs": rows}, indent=2))
+    Path(a.out).write_text(json.dumps({"summary": table, "runs": rows}, indent=2), encoding="utf-8")
     ok = all(v["silent_breach_days_total"] == 0 and v["unsuitable_trades_total"] == 0 for v in table.values())
     return 0 if ok else 1
 

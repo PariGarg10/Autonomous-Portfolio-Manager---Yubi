@@ -140,14 +140,15 @@ def test_rebase_keeps_exclusions_and_amendment_keeps_suitability():
 def test_clients_json_roundtrip_and_validation(tmp_path):
     cs = [spec("A", 2, excl=("tobacco",)), spec("B", 5, single=0.15, income=0.0)]
     f = tmp_path / "c.json"
-    f.write_text(json.dumps(clients_to_json(cs)))
+    f.write_text(json.dumps(clients_to_json(cs)), encoding="utf-8")
     back = load_clients(f)
     assert [c.mandate for c in back] == [c.mandate for c in cs]
-    f.write_text(json.dumps(clients_to_json(cs + cs)))
+    f.write_text(json.dumps(clients_to_json(cs + cs)), encoding="utf-8")
     with pytest.raises(ValueError):
         load_clients(f)
     # shorthand: just a profile
-    f.write_text(json.dumps([{"client_id": "S", "initial_capital": 1000, "mandate": {"risk_profile": 4}}]))
+    shorthand = [{"client_id": "S", "initial_capital": 1000, "mandate": {"risk_profile": 4}}]
+    f.write_text(json.dumps(shorthand), encoding="utf-8")
     assert load_clients(f)[0].mandate.risk_profile == 4
 
 

@@ -88,7 +88,7 @@ def cmd_run(args, scenarios: list[str], jobs: list[tuple] | None = None) -> int:
     write_html(summaries, out / "report.html")
     combined = {s["scenario"]: {k: v for k, v in s.items() if not k.startswith("_")} for s in summaries}
     combined["all_invariants_hold"] = all(_passed(s) for s in summaries)
-    (out / "summary.json").write_text(json.dumps(combined, indent=2))
+    (out / "summary.json").write_text(json.dumps(combined, indent=2), encoding="utf-8")
     print(f"report: {out / 'report.html'}  summary: {out / 'summary.json'}")
     return 0 if combined["all_invariants_hold"] else 1
 
@@ -98,8 +98,8 @@ def cmd_generate(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     seeds = np.random.SeedSequence(args.seed).spawn(3)
     clients = generate_clients(50, np.random.default_rng(seeds[0]))
-    (out / "clients.json").write_text(json.dumps(clients_to_json(clients), indent=2))
-    (out / "universe.json").write_text(json.dumps(universe_to_json(DEFAULT_UNIVERSE), indent=2))
+    (out / "clients.json").write_text(json.dumps(clients_to_json(clients), indent=2), encoding="utf-8")
+    (out / "universe.json").write_text(json.dumps(universe_to_json(DEFAULT_UNIVERSE), indent=2), encoding="utf-8")
     path = MarketSimulator(DEFAULT_UNIVERSE).generate(args.days, 252, np.random.default_rng(seeds[2]))
     save_prices_csv(out / "prices.csv", path, tuple(i.ticker for i in DEFAULT_UNIVERSE))
     print(f"wrote {out}/clients.json, universe.json, prices.csv")

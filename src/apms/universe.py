@@ -132,7 +132,7 @@ def universe_to_json(instruments: tuple[Instrument, ...]) -> list[dict]:
 
 
 def load_universe(path: str | Path) -> tuple[Instrument, ...]:
-    rows = json.loads(Path(path).read_text())
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))
     out = []
     for r in rows:
         betas = tuple(float(b) for b in r.get("factor_betas", (0.0,) * len(FACTORS)))

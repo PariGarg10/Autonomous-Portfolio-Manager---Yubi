@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     calendar, cols = build(a.start, a.end)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", newline="") as fh:
+    with open(out, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["date", *cols])
         for i, d in enumerate(calendar):
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         "rows": len(calendar), "rf_column": f"{RATE_SYMBOL} 13-week T-bill yield, percent",
         "proxies": {t: {"symbol": s, "name": n} for t, (s, n) in PROXIES.items()},
     }
-    (out.parent / "SOURCE.json").write_text(json.dumps(meta, indent=2))
+    (out.parent / "SOURCE.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(f"wrote {out} ({len(calendar)} trading days, {calendar[0]} .. {calendar[-1]})")
     return 0
 

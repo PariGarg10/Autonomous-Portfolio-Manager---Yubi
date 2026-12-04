@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         results.append(row)
         print(json.dumps(row))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps(results, indent=2))
+    Path(a.out).write_text(json.dumps(results, indent=2), encoding="utf-8")
     return 0 if all(r["sharded_results_identical"] and r["silent_breaches_or_unsuitable_trades"] == 0
                     for r in results) else 1
 

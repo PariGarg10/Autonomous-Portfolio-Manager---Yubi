@@ -184,6 +184,6 @@ def test_capacity_study_cli(tmp_path):
     out = tmp_path / "cap.json"
     assert capacity.main(["--scales", "100", "--days", "40", "--workers", "2", "--out", str(out)]) == 0
     import json
-    rows = json.loads(out.read_text())
+    rows = json.loads(out.read_text(encoding="utf-8"))
     assert [r["run"] for r in rows] == ["frictionless", "x100"]
     assert rows[1]["impact_bps_of_traded"] > rows[0]["impact_bps_of_traded"] == 0.0

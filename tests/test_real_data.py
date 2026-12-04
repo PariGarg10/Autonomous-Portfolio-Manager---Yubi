@@ -58,13 +58,13 @@ def _ledger(prices_path, days=40):
 
 def test_future_rates_do_not_change_past_decisions(tmp_path):
     """Change every T-bill rate after day 20: every ledger entry before day 20 is identical."""
-    with open(REAL, newline="") as fh:
+    with open(REAL, newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     start = [r["date"] for r in rows].index("2022-01-03")
     for r in rows[start + 20:]:
         r["RF"] = "10.0"
     alt = tmp_path / "alt.csv"
-    with open(alt, "w", newline="") as fh:
+    with open(alt, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
@@ -100,7 +100,7 @@ def test_fetch_alignment_offline(monkeypatch, tmp_path):
     out = tmp_path / "p.csv"
     monkeypatch.setattr(fetch_real, "build", lambda a, b: (calendar, cols))
     assert fetch_real.main(["--out", str(out)]) == 0
-    assert out.read_text().splitlines()[0].startswith("date,GOVT_S")
+    assert out.read_text(encoding="utf-8").splitlines()[0].startswith("date,GOVT_S")
     assert (tmp_path / "SOURCE.json").exists()
 
 

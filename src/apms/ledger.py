@@ -46,7 +46,7 @@ class AuditLedger:
         return h
 
     def write(self, path: str | Path) -> None:
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             for e in self.entries:
                 fh.write(_canonical(e) + "\n")
 
@@ -65,5 +65,5 @@ def verify(entries: Iterable[dict]) -> bool:
 
 
 def read(path: str | Path) -> list[dict]:
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         return [json.loads(line) for line in fh if line.strip()]

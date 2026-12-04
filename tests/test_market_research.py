@@ -52,7 +52,7 @@ def test_csv_roundtrip(tmp_path):
 
 def test_csv_rejects_bad_data(tmp_path):
     f = tmp_path / "bad.csv"
-    f.write_text("day,A\n" + "\n".join(f"{i},{1.0 if i else -1.0}" for i in range(100)) + "\n")
+    f.write_text("day,A\n" + "\n".join(f"{i},{1.0 if i else -1.0}" for i in range(100)) + "\n", encoding="utf-8")
     with pytest.raises(ValueError):
         load_prices_csv(f, ("A",), 10)
 
