@@ -71,6 +71,22 @@ Agents vs rules-based, medians over 10 seeds, paired Wilcoxon signed-rank p-valu
 Drawdown is lower in 40 of 40 runs and volatility in 40 of 40 (with market impact and participation limits on; see §9). Several of these seeds draw long bear
 regimes, so absolute returns are low for both. Decision latency: p50 13 ms, worst p99 264 ms (the liquidity box adds feasibility checks per decision).
 
+**At equal risk** (`vs_rules_based_risk_matched` in `out/bench.json`). The rules-based portfolio is de-levered with cash to the agents' realised volatility, on each of the same 10 seeds. Medians, agents vs risk-matched rules, Wilcoxon p, and the number of runs where the agents' value is higher:
+
+| scenario | max DD | CAGR | Sharpe |
+|---|---|---|---|
+| baseline | 11.2% vs 9.7% (p=.56) | 0.8% vs 1.5% (p=.49) | p=.43 |
+| crash | 13.7% vs 14.5% (p=.16) | −1.6% vs −2.0% (p=.56) | p=1.0 |
+| adversarial | 13.4% vs 14.3% (p=.06) | −1.6% vs −1.9% (p=.28) | p=.23 |
+| random | 13.0% vs 13.6% (p=.43) | 1.6% vs −0.1% (p=.63) | p=.85 |
+
+At equal risk no difference is significant. The agents' advantage above is the risk they choose not to take: each client is held to its volatility target automatically and kept there through stress. It is not return per unit of risk. The single-seed risk-matched comparison in §2 (seed 42 crash: drawdown 8.4% vs 9.4%) is one draw from this distribution, not a general result.
+
+**Breach-days by scenario (10 seeds).** Runs with zero end-of-day breach-days:
+- baseline 10/10, crash 10/10, adversarial 6/10 (mean 0.6 escalated days), random 3/10 (mean 19).
+- Every breach-day was escalated the same day (0 silent).
+- They occur only when events leave no compliant portfolio, or a forced sale exceeds the participation limit.
+
 ## 5. Ablation (`make ablation`, seeds 2000–2009)
 
 One capability off at a time, same seeds; p-values are paired Wilcoxon against the full system.

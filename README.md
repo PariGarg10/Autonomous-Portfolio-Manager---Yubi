@@ -23,7 +23,7 @@ Windows (PowerShell):
 .\run.ps1
 ```
 
-With `make` installed, `make run` does the same thing. Each script builds the image and runs it; with no Docker, it creates a hash-pinned `.venv` and runs there.
+With `make` installed, `make run` does the same thing. Each script builds the image and runs it; if Docker is missing or its daemon is not running, it creates a hash-pinned `.venv` and runs there instead.
 
 This builds a pinned image (base image pinned by digest, every wheel pinned by hash), then runs all four scenarios on the sample book in `data/clients.json`. Results land in `out/`:
 
@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 151-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
+Run the 152-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
 
 ```bash
 make test
@@ -371,7 +371,9 @@ src/apms/
                      fees, square-root impact, T+1 settlement
   optim.py           mandate -> linear constraints; SLSQP / HiGHS solvers; least-violation LP
   agents/            research, risk, portfolio_manager, compliance, execution
-  orchestrator.py    daily loop, escalation and review desk, both benchmarks
+  orchestrator.py    daily loop, desks, escalation, booking and the post-trade audit
+  mandate_desk.py    onboarding, profile changes, the review desk (minimal amendment, client sign-off)
+  benchmarks.py      the rules-based and static benchmark books
   ledger.py          hash-chained audit ledger
   metrics.py         returns, Sharpe CI, Kupiec test, risk calibration, risk-matched benchmark
   runner.py          single-process and sharded runs, per-client and aggregate metrics

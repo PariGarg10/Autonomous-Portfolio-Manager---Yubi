@@ -280,3 +280,25 @@ def test_without_bugs_the_verifier_never_fires():
     res = run_custom(Scenario("clean"), n_days=30, n_clients=4)
     assert_hard_invariants(res)
     assert res.stats["verifier_rejections"] == 0 and res.stats["verifier_checks"] > 0
+
+
+
+def test_post_trade_suitability_audit_does_not_rely_on_the_shared_eligibility_rule(monkeypatch):
+    """Break ``ReferenceData.eligible`` (used by the PM's optimiser and by Compliance) so that it
+    allows everything. The post-trade audit uses the verifier's own rules, so it still knows a
+    conservative client may not hold CRYPTO; and the run still books nothing unsuitable."""
+    from apms import universe
+    from apms.clients import ClientSpec
+
+    monkeypatch.setattr(universe.ReferenceData, "eligible", lambda self, mandate: np.ones(self.n, dtype=bool))
+    from helpers import build_custom
+
+    orch = build_custom(Scenario("broken-eligibility"), [ClientSpec("K", "K", 1e6, mandate_for_profile("K", 1))],
+                        n_days=30)
+    crypto = orch.ref.index["CRYPTO"]
+    assert orch.ref.eligible(orch.books[0].mandate)[crypto]  # the shared rule is broken...
+    assert orch.auditor.may_hold(crypto, orch.books[0].mandate) is not None  # ...the audit is not
+    res = orch.run()
+    assert res.stats["unsuitable_trades"] == 0
+    held = {orch.ref.tickers[i] for i in np.flatnonzero(res.books[0].account.units > 0)}
+    assert "CRYPTO" not in held

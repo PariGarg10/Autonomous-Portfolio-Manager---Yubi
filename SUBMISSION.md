@@ -5,14 +5,14 @@
 **Target Commit Hash:** _[SHA of the final commit]_
 
 ## 1. Problem Definition
-Fifty clients each hold an Investment Policy Statement (suitability, exclusions, concentration, bands, liquidity, risk score). Agents manage them for 504 days through crashes, downgrades, sanctions, cash flows. Some events leave a mandate unsatisfiable, so the invariant is: **never an unsuitable trade, never a silent breach**.
+Fifty clients each hold an Investment Policy Statement (suitability, concentration, bands, liquidity, risk score). Agents manage them for 504 days through crashes, downgrades, sanctions. **Never an unsuitable trade; zero breaches whenever a compliant portfolio exists** (baseline, crash: 0 breach-days, 10/10 unseen seeds). If events make a mandate unsatisfiable, it is escalated same-day, never silent.
 
 ## 2. Solution Approach with Use Case
 1. Onboarding rejects unsatisfiable mandates.
 2. Daily: mark to market, apply events, rebalance.
 3. The PM proposes; only Compliance approves; Execution books only signed batches.
 4. Example: CORP_IG is downgraded; Conservative books sell it **the same day**.
-5. Infeasible mandate: escalate naming the conflicting limits; after 5 days a review desk applies the minimal relaxation (elastic-slack LP).
+5. Infeasible mandate: escalate naming the conflicting limits; after 5 days a review desk proposes the minimal relaxation (elastic-slack LP; client sign-off, simulated).
 
 **Trade-off:** risk control over alpha; targets sit 2pp inside limits.
 
@@ -40,7 +40,7 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 
 **Fails closed** (fault injection): crashed agents, NaN solvers, stale feeds, duplicate events: nothing unapproved booked, breaches still escalated.
 
-**Tested** (151 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, ledger tampering, unseen data.
+**Tested** (152 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, ledger tampering, unseen data.
 
 ## 6. Empirical Benchmarks
 50 clients, 504 days, fees 2–50 bps plus impact. **Fair benchmark:** rules-based model portfolio, same compliance gate, events and frictions. Medians over 10 unseen seeds, agents vs benchmark, paired Wilcoxon p (`make bench`):
@@ -54,11 +54,10 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 
 Sharpe n.s. All 40 runs: 0 silent breaches, 0 unsuitable trades.
 
-- **Risk-matched** (benchmark de-levered to agents' vol, seed-42 crash): drawdown 8.4% vs 9.4%, CAGR 13.6% vs 10.7%.
+- **Risk-matched** (benchmark de-levered to agents' vol, 10 seeds): no significant difference. The gain is risk control per client, not alpha.
 - **Calibration:** VaR99 passes Kupiec for 50/50 clients in every scenario.
 - **Ablation:** without the RiskAgent, crash drawdown rises (p=.004); without the vol target, Sharpe falls (p=.01).
-- **Honest loss:** calm markets: rules-based Sharpe higher (0.45 vs 0.38).
-- **Capacity** (firm 1×–1000×): impact under 1.5 bps up to $0.5bn; from $5bn liquidity binds; at $51bn Sharpe 1.26→1.01. Zero breaches at every size.
+- **Capacity** (firm 1×–1000×): impact under 1.5 bps up to $0.5bn; at $51bn Sharpe 1.26→1.01. Zero breaches at every size.
 - **Real prices** (ETF proxies, 2020-21, 2022-23; untuned): 0 breaches; 50/50 within vol target vs 1/50. Loss: 2020-21 lags at equal risk; VaR99 breaches ~2%.
 
 ## 7. Trade-Off Analysis & Scalability
@@ -67,7 +66,7 @@ Sharpe n.s. All 40 runs: 0 silent breaches, 0 unsuitable trades.
 **Bottlenecks:**
 - SLSQP is ~80% of runtime; next: OSQP.
 - 10× universe: O(n³) solves; fix: factor covariance.
-- Daily loop: no intraday execution (VWAP).
+- No intraday execution (VWAP).
 
 ## 8. AI Assistance Audit Log
 Built with Claude Code. Flaws it introduced, which I fixed:

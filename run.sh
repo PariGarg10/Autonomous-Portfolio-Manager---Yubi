@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One command (Linux/macOS): build the pinned image, run every scenario, open out/report.html.
-# Falls back to a local hash-pinned venv when Docker is not installed.
+# Falls back to a local hash-pinned venv when Docker is not installed or not running.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p out
-if command -v docker >/dev/null 2>&1; then
+# Docker only if the daemon answers (installed but stopped -> local venv instead).
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   chmod 777 out
   docker build -t apms:latest .
   docker run --rm -v "$PWD/out:/app/out" apms:latest "$@"

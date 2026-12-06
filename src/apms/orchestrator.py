@@ -39,7 +39,6 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -50,31 +49,19 @@ from .agents.execution import Account, ExecutionAgent, VerifierRejection
 from .agents.portfolio_manager import PortfolioManagerAgent
 from .agents.research import Forecast, ResearchAgent
 from .agents.risk import RiskAgent
-from .clients import ClientSpec, rebase_mandate
-from .config import SimConfig
-from .domain import INVESTABLE_CLASSES, Mandate, Side
+from .benchmarks import BenchmarkBooks
+from .clients import ClientSpec
+from .config import MAX_WITHDRAWAL_FRACTION, SimConfig
+from .domain import Mandate, Side
 from .explain import holdings_snapshot, order_reasons
-from .feasibility import diagnose, minimal_amendment
 from .ledger import AuditLedger
+from .mandate_desk import MandateDesk
 from .market import TRADING_DAYS, MarketFeed, MarketPath
-from .optim import build_constraints, solve_closest, solve_least_violation, with_trade_box
+from .optim import build_constraints, solve_closest, solve_least_violation
 from .scenarios import CashFlow, ProfileChange, RatingChange, Restriction, Scenario
-from .transition import apply_batch, nav, settle_due, settled_cash
+from .transition import nav, settle_due, settled_cash
 from .universe import ReferenceData
-
-MAX_WITHDRAWAL_FRACTION = 0.95
-
-
-def _mandate_changes(old: Mandate, new: Mandate) -> dict:
-    """Before/after of every limit an amendment changed."""
-    out: dict = {}
-    for f in ("max_single_weight", "min_cash", "max_risk_score"):
-        if getattr(old, f) != getattr(new, f):
-            out[f] = [round(getattr(old, f), 6), round(getattr(new, f), 6)]
-    for c, band in new.class_bands.items():
-        if old.class_bands[c] != band:
-            out[f"band:{c.value}"] = [[round(x, 6) for x in old.class_bands[c]], [round(x, 6) for x in band]]
-    return out
+from .verifier import IndependentVerifier
 
 
 def _pct_ms(xs: list[float], q: float) -> float:
@@ -166,7 +153,7 @@ class RunResult:
     regimes: np.ndarray
 
 
-class Orchestrator:
+class Orchestrator(MandateDesk, BenchmarkBooks):
     def __init__(self, config: SimConfig, ref: ReferenceData, clients: list[ClientSpec],
                  market: MarketPath, scenario: Scenario):
         self.cfg = config
@@ -178,6 +165,8 @@ class Orchestrator:
         self.compliance = ComplianceAgent(ref, key)
         self.rb_compliance = ComplianceAgent(ref, secrets.token_bytes(32))  # benchmark's own gate
         self.execution = ExecutionAgent(ref, key)
+        # Post-trade suitability audit with the verifier's own rules (not ref.eligible, which Compliance uses).
+        self.auditor = IndependentVerifier(ref)
         self.research = ResearchAgent(config.risk_free_rate,
                                       signal_weight=0.2 if config.use_signal else 0.0)
         self.risk = RiskAgent(enabled=config.use_risk_agent)
@@ -194,97 +183,11 @@ class Orchestrator:
         self._onboard(clients)
 
     # ------------------------------------------------------------------ setup
-    def _onboard(self, clients: list[ClientSpec]) -> None:
-        seen: set[str] = set()
-        for spec in clients:
-            if spec.client_id in seen:  # two books on one account would be a double-trading hazard
-                self.rejected.append(spec.client_id)
-                self._log(-1, "ONBOARDING_REJECTED", spec.client_id, reason="duplicate client id")
-                continue
-            seen.add(spec.client_id)
-            diag = diagnose(spec.mandate, self.ref)
-            if not diag.feasible:
-                self.rejected.append(spec.client_id)
-                self._log(-1, "ONBOARDING_REJECTED", spec.client_id,
-                          reason="mandate infeasible with current universe", conflicts=diag.to_json())
-                continue
-            acct = Account(spec.client_id, np.zeros(self.ref.n), float(spec.initial_capital))
-            # Review day from the client id, not list position: a client gets the same schedule
-            # however the book is sharded across processes.
-            stagger = zlib.crc32(spec.client_id.encode()) % self.cfg.rebalance_interval
-            book = ClientBook(spec, spec.mandate, acct, stagger=stagger)
-            if self.cfg.realistic_execution:
-                # Liquidity is shared pro rata to committed capital, as a fraction of the whole
-                # firm (not of this process's shard), so the firm never trades more than
-                # participation_cap x ADV in any instrument, and sharding changes nothing.
-                firm = self.cfg.firm_capital or sum(c.initial_capital for c in clients)
-                book.capacity = self.cfg.participation_cap * self.ref.adv * spec.initial_capital / firm
-            book.bench_units = np.zeros(self.ref.n)
-            book.bench_cash = float(spec.initial_capital)
-            book.bench_policy, book.bench_policy_cash = self._model_portfolio(spec.mandate)
-            book.rb_units = np.zeros(self.ref.n)
-            book.rb_cash = float(spec.initial_capital)
-            self.books.append(book)
-            self._log(-1, "ONBOARDED", spec.client_id, capital=spec.initial_capital,
-                               profile=spec.mandate.risk_profile,
-                               excluded=sorted(spec.mandate.excluded_sectors))
-
-    def _feasible(self, m: Mandate) -> bool:
-        return self._diagnose(m).feasible
-
-    def _diagnose(self, m: Mandate):
-        """Same buffers as the PM's thinnest candidate tier: infeasible here = no target exists."""
-        return diagnose(m, self.ref, 0.002, 0.001)
-
-    def _new_mandate(self, t: int, old: Mandate, profile: int) -> Mandate:
-        """Accept a profile change; drop personal overrides if they make it infeasible."""
-        new = rebase_mandate(old, profile)
-        relaxed = False
-        if not self._feasible(new):
-            candidate = rebase_mandate(old, profile, keep_overrides=False)
-            if self._feasible(candidate):
-                new, relaxed = candidate, True
-        self._log(t, "MANDATE_CHANGE", old.client_id, profile=profile,
-                           single_name_cap=new.max_single_weight, override_relaxed=relaxed,
-                           feasible=self._feasible(new))
-        return new
-
-    def _review_desk(self, t: int, b: ClientBook) -> None:
-        """Simulated human review: applies exactly the minimal relaxation that ``feasibility``
-        computes (at the PM's normal buffers, so the amended mandate has room to trade).
-
-        In production this is a ticket that needs client sign-off; here it is applied
-        automatically after the escalation SLA so that infeasible windows are bounded.
-        Suitability (ratings, sanctions, exclusions) is never relaxed.
-        """
-        old = b.mandate
-        fix = minimal_amendment(old, self.ref, self.cfg.compliance_buffer, self.cfg.cash_buffer)
-        if fix is None:
-            self._log(t, "MANDATE_AMENDMENT_FAILED", old.client_id)
-            return
-        new, report = fix
-        b.mandate = new
-        b.amendments += 1
-        b.consecutive_escalations = 0
-        self._log(t, "MANDATE_AMENDED", old.client_id, actor="review_desk(simulated)",
-                  conflicts=report.to_json(), changes=_mandate_changes(old, new))
-
     def _var_q(self, fc) -> tuple[float, float]:
         key = round(fc.tail_dof, 6)
         if key not in self._q_cache:
             self._q_cache[key] = (fc.var_multiplier(0.95), fc.var_multiplier(0.99))
         return self._q_cache[key]
-
-    def _model_portfolio(self, m: Mandate) -> tuple[np.ndarray, float]:
-        """Naive static benchmark: band mid-points, equal split, inception eligibility."""
-        w = np.zeros(self.ref.n)
-        elig = self.ref.eligible(m)
-        for cls in INVESTABLE_CLASSES:
-            idx = np.flatnonzero(self.ref.class_masks[cls] & elig)
-            if len(idx):
-                lo, hi = m.class_bands[cls]
-                w[idx] = min((lo + hi) / 2 / len(idx), m.max_single_weight)
-        return w, 1.0 - w.sum()
 
     # -------------------------------------------------------------- main loop
     def run(self) -> RunResult:
@@ -642,10 +545,9 @@ class Orchestrator:
             self._log(t, "VERIFIER_REJECT", b.spec.client_id, method=method, digest=batch.digest,
                       disagreement=e.result.disagreement, findings=[str(f) for f in e.result.hard])
             return False
-        # Independent post-trade audit (does not reuse compliance's code path).
-        elig = self.ref.eligible(b.mandate)
+        # Independent post-trade audit: suitability by the verifier's rules, not Compliance's code path.
         for o in batch.orders:
-            if o.side is Side.BUY and not elig[o.instrument]:
+            if o.side is Side.BUY and self.auditor.may_hold(o.instrument, b.mandate) is not None:
                 b.unsuitable_trades += 1
             if cap is not None and o.units * prices[o.instrument] > cap[o.instrument] * (1 + 1e-9) + 1e-6:
                 b.participation_breaches += 1
@@ -666,90 +568,6 @@ class Orchestrator:
                                               b.mandate, self.ref, reasons, pre_violations, batch.cash_flow),
                   holdings_after=holdings_snapshot(res.units, res.cash, prices, self.ref))
         return True
-
-    # -------------------------------------------------------------- benchmark
-    def _benchmark_step(self, t, b: ClientBook, prices, flow, impact=None) -> None:
-        """Static mix that ignores every rule (including participation limits); pays impact."""
-        rebalance = t % 63 == 0 or (b.bench_cash + flow < 0)
-        if rebalance:
-            orders = self.pm.orders_for(b.bench_policy, b.bench_policy_cash, b.bench_units, b.bench_cash,
-                                        prices, flow, 0.0, None, impact)
-            res = apply_batch(b.bench_units, b.bench_cash, prices, orders, flow, self.ref.cost, impact=impact)
-            b.bench_units, b.bench_cash = res.units, res.cash
-        else:
-            b.bench_cash += flow
-        if check_state(b.bench_units, b.bench_cash, prices, b.mandate, self.ref):
-            b.bench_breach_days += 1
-        b.bench_nav.append(nav(b.bench_units, b.bench_cash, prices))
-
-    def _rules_benchmark_step(self, t, b: ClientBook, prices, frac: float, changed: bool, impact=None) -> None:
-        """Rules-based model portfolio: same rules, gate, costs, liquidity and settlement as the
-        agents; no research, risk or optimiser agent."""
-        m = b.mandate
-        real = self.cfg.realistic_execution
-        cap = b.capacity if real else None
-        pending = b.rb_pending if real else None
-        nav_now = nav(b.rb_units, b.rb_cash, prices)
-        requested = frac * nav_now + b.rb_unpaid
-        flow = max(requested, -MAX_WITHDRAWAL_FRACTION * nav_now)
-        deposit = 0.0
-        if real and flow > 0:  # credited on arrival, exactly as for the agents
-            b.rb_cash += flow
-            deposit, requested, flow = flow, 0.0, 0.0
-        exceptions = check_state(b.rb_units, b.rb_cash, prices, m, self.ref, pending)
-        applied = 0.0
-
-        def review(orders, f, remediation=False):
-            return self.rb_compliance.review(b.spec.client_id, t, m, b.rb_units, b.rb_cash, prices, orders, f,
-                                             remediation, impact=impact, capacity=cap, pending=pending)
-
-        def take(r) -> None:
-            b.rb_units, b.rb_cash = r.approved.expected.units, r.approved.expected.cash
-            if real:
-                b.rb_pending = r.approved.expected.pending
-
-        if t % 63 == 0 or flow or deposit or exceptions or changed:
-            policy, policy_cash = self._model_portfolio(m)  # current eligibility
-            p = np.append(policy, policy_cash)
-            booked = False
-            for f in self._flow_attempts(flow):
-                box = self._box(b.rb_units, prices, nav_now + f, cap)
-                for buf, cbuf in ((self.cfg.compliance_buffer, self.cfg.cash_buffer),
-                                  (self.cfg.compliance_buffer / 4, self.cfg.cash_buffer / 2),
-                                  (min(0.002, self.cfg.compliance_buffer / 10), 0.001)):
-                    cons = build_constraints(m, self.ref, buf, cbuf)
-                    if box is not None:
-                        cons = with_trade_box(cons, *box)
-                        if cons is None:
-                            continue
-                    x = solve_closest(cons, p)
-                    if x is None:
-                        continue
-                    orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, f, 0.0,
-                                                cap, impact)
-                    r = review(orders, f)
-                    if r.approved is not None:
-                        take(r)
-                        b.rb_rebalances += 1
-                        applied = f
-                        booked = True
-                        break
-                if booked:
-                    break
-            if not booked and exceptions:
-                b.rb_escalation_days += 1
-                x = solve_least_violation(m, self.ref)
-                if x is not None:
-                    orders = self.pm.orders_for(x[:-1], float(x[-1]), b.rb_units, b.rb_cash, prices, 0.0, 0.0,
-                                                cap, impact)
-                    r = review(orders, 0.0, remediation=True)
-                    if r.approved is not None:
-                        take(r)
-        b.rb_unpaid = 0.0 if abs(requested - applied) < 0.01 else requested - applied
-        if check_state(b.rb_units, b.rb_cash, prices, m, self.ref, b.rb_pending if real else None):
-            b.rb_breach_days += 1
-        b.rb_nav.append(nav(b.rb_units, b.rb_cash, prices))
-        b.rb_flows.append(applied + deposit)
 
     # ------------------------------------------------------------------ stats
     def _stats(self, elapsed: float) -> dict:

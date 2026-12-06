@@ -101,7 +101,7 @@ class IndependentVerifier:
         self._lag = [i.settle_days for i in ref.instruments]
 
     # ------------------------------------------------------------ helpers
-    def _may_hold(self, i: int, mandate: Mandate) -> str | None:
+    def may_hold(self, i: int, mandate: Mandate) -> str | None:
         """Why client may not hold instrument i (None if it may)."""
         if self._ref.ratings[i] > mandate.max_instrument_risk:
             return f"rating {int(self._ref.ratings[i])} > ceiling {mandate.max_instrument_risk}"
@@ -184,7 +184,7 @@ class IndependentVerifier:
                 continue
             i = o.instrument
             if mandate is not None:
-                why = self._may_hold(i, mandate)
+                why = self.may_hold(i, mandate)
                 if why:
                     found.append(Finding("INELIGIBLE_BUY", HARD, f"{self._tickers[i]}: {why}"))
             units[i] += o.units
@@ -260,7 +260,7 @@ class IndependentVerifier:
                 out.append(Finding("CONCENTRATION", SOFT,
                                    f"{self._tickers[i]} {w:.3f} > cap {mandate.max_single_weight:.3f}"))
             if units[i] > 0:
-                why = self._may_hold(i, mandate)
+                why = self.may_hold(i, mandate)
                 if why:
                     out.append(Finding("UNSUITABLE_HOLDING", SOFT, f"{self._tickers[i]}: {why}"))
         by_class[AssetClass.CASH] = cash / nav

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+MAX_WITHDRAWAL_FRACTION = 0.95  # a single withdrawal is capped at 95% of NAV
+
 
 @dataclass(frozen=True)
 class SimConfig:
