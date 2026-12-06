@@ -2,7 +2,7 @@
 **Candidate Name:** Pari Garg
 **Institution & Roll Identifier:** VIT | 23BCB0117
 **GitHub Repository Link:** https://github.com/PariGarg10/Autonomous-Portfolio-Manager---Yubi
-**Target Commit Hash:** _[SHA of the final commit]_
+**Target Commit Hash:** 7a7ca09c31ce34846068e5faa0cbbd1e4e9e1d37
 
 ## 1. Problem Definition
 Fifty clients each hold an Investment Policy Statement (suitability, concentration, bands, liquidity, risk score). Agents manage them for 504 days through crashes, downgrades, sanctions. **Never an unsuitable trade; zero breaches whenever a compliant portfolio exists** (baseline, crash: 0 breach-days, 10/10 unseen seeds). If events make a mandate unsatisfiable, it is escalated same-day, never silent.
