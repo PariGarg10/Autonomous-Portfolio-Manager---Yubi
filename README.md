@@ -5,7 +5,7 @@ horizon (504 trading days)**. Its hard guarantee: **no unsuitable trade is ever 
 mandate breach goes unreported**. Every end-of-day breach must be explained by a same-day
 escalation for a mandate that, at that moment, had no compliant portfolio at all.
 
-[![ci](https://github.com/PariGarg10/yubi/actions/workflows/ci.yml/badge.svg)](https://github.com/PariGarg10/yubi/actions/workflows/ci.yml)
+[![ci](https://github.com/PariGarg10/Autonomous-Portfolio-Manager---Yubi/actions/workflows/ci.yml/badge.svg)](https://github.com/PariGarg10/Autonomous-Portfolio-Manager---Yubi/actions/workflows/ci.yml)
 
 Headline numbers, with the command that reproduces each, are in **[RESULTS.md](RESULTS.md)**.
 

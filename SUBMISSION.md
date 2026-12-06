@@ -1,7 +1,7 @@
 **Submission Header:** Problem 5: Autonomous Portfolio Management System
 **Candidate Name:** Pari Garg
 **Institution & Roll Identifier:** VIT | 23BCB0117
-**GitHub Repository Link:** https://github.com/PariGarg10/yubi
+**GitHub Repository Link:** https://github.com/PariGarg10/Autonomous-Portfolio-Manager---Yubi
 **Target Commit Hash:** _[SHA of the final commit]_
 
 ## 1. Problem Definition
