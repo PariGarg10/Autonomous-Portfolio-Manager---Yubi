@@ -84,14 +84,120 @@ make scale                                                                      
 docker run --rm -v "$PWD/out:/app/out" apms:latest python -m apms verify-ledger out/adversarial/audit_ledger.jsonl
 ```
 
-`--clients`, `--universe` and `--prices` accept your own data. The formats are those of `data/clients.json`
-(a mandate may be shorthand: `{"risk_profile": 3, "excluded_sectors": ["tobacco"]}`), `data/universe.json`, and
-a price CSV with one column per ticker (the leading rows are history visible to the agents).
-Any instrument list works, with any tickers: the adversarial scenario aims each stress event at a *role*
-(the riskiest investment-grade bond is downgraded, emerging-market names are sanctioned, an equity crashes),
-filled from the instruments' asset class, sector and rating, and skips an event no instrument can play. A bad
-file stops the run with a one-line `input error: ...` (exit code 2) instead of a traceback
-(`tests/test_own_data.py`).
+To run on your own clients, instruments or prices, see **[Run on your own data](#run-on-your-own-data)** below.
+
+## Run on your own data
+
+Nothing is tied to the sample files. Three flags replace them; anything you leave out uses the default.
+
+| flag | what | format | example |
+|---|---|---|---|
+| `--clients` | client accounts and mandates | JSON list | `data/clients.json` (full), `data/examples/clients_minimal.json` (short form) |
+| `--universe` | the investable instruments | JSON list | `data/universe.json` |
+| `--prices` | daily closing prices | CSV | `data/prices.csv` (simulated), `data/real/prices.csv` (real ETFs) |
+| `--seed` | a different simulated market and event schedule (no files needed) | integer | `--seed 7` |
+| `--days` | length of the simulated window | integer | `--days 300` |
+
+### 1. Put your files in a folder
+
+**Clients.** A full mandate (every limit spelled out, as in `data/clients.json`) or the short form: a risk profile from 1 (conservative) to 5 (aggressive), with optional sector exclusions. The rest of the mandate comes from the profile.
+
+```json
+[
+  {"client_id": "A1", "initial_capital": 1000000, "mandate": {"risk_profile": 2}},
+  {"client_id": "A2", "initial_capital": 250000, "monthly_withdrawal": 0.005,
+   "mandate": {"risk_profile": 4, "excluded_sectors": ["tobacco", "defense"]}}
+]
+```
+
+**Instruments.** One object per instrument, with any tickers:
+- `asset_class` is `fixed_income`, `equity` or `alternative`;
+- `risk_rating` is from 1 to 5;
+- `factor_betas` and `idio_vol` drive the simulated market only;
+- `cost_bps`, `adv_usd` (average daily traded value) and `settle_days` drive costs, liquidity limits and settlement.
+
+```json
+{"ticker": "GOVT_S", "name": "Short Govt Bond Fund", "asset_class": "fixed_income", "sector": "government",
+ "risk_rating": 1, "factor_betas": [0.0, 0.3, 0.0, 0.0], "idio_vol": 0.005, "cost_bps": 2,
+ "adv_usd": 300000000.0, "settle_days": 1}
+```
+
+**Prices.** CSV with a header of `date` (or `day`), then one column per ticker, plus an optional `RF` column (cash rate, annual %).
+- The last `--days` rows are traded.
+- The rows before them are history the agents may look at; at least 60 are needed. So the file needs at least `--days` + 60 rows.
+- Prices must be positive; extra columns are ignored.
+- Without `--prices`, prices are simulated for your instruments from `--seed`.
+
+### 2. Run
+
+Docker (Linux / macOS); the folder `my/` holds your files:
+
+```bash
+docker build -t apms:latest .
+```
+
+```bash
+docker run --rm -v "$PWD/my:/my" -v "$PWD/out:/app/out" apms:latest python -m apms run-all --clients /my/clients.json --universe /my/universe.json --prices /my/prices.csv --days 300 --out out
+```
+
+Docker (Windows PowerShell):
+
+```powershell
+docker run --rm -v "${PWD}\my:/my" -v "${PWD}\out:/app/out" apms:latest python -m apms run-all --clients /my/clients.json --universe /my/universe.json --prices /my/prices.csv --days 300 --out out
+```
+
+Without Docker (after `.\run.ps1` or `make local-install` has created `.venv`), Windows PowerShell:
+
+```powershell
+$env:PYTHONPATH = "src"; $env:PYTHONUTF8 = "1"; $env:OMP_NUM_THREADS = "1"; $env:OPENBLAS_NUM_THREADS = "1"
+```
+
+```powershell
+.\.venv\Scripts\python -m apms run-all --clients my\clients.json --universe my\universe.json --prices my\prices.csv --days 300 --out out_my
+```
+
+Linux / macOS:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m apms run-all --clients my/clients.json --universe my/universe.json --prices my/prices.csv --days 300 --out out_my
+```
+
+Use `run --scenario adversarial` instead of `run-all` for one scenario.
+
+### 3. Read the result
+
+- **The console:** one `PASS` or `FAIL` line per scenario, and the exit code is non-zero on any failure.
+- **The report:** `report.html` in the output folder.
+- **To check the audit trail:**
+  ```bash
+  python -m apms verify-ledger out_my/adversarial/audit_ledger.jsonl
+  ```
+- **To explain one client-day:**
+  ```bash
+  python -m apms explain --ledger out_my/adversarial/audit_ledger.jsonl --client A1 --day 120
+  ```
+
+### No data at hand? Make some
+
+```bash
+python -m apms generate-data --out my --seed 991 --days 300
+```
+
+This writes a fresh `my/clients.json`, `my/universe.json` and `my/prices.csv` (300 traded days plus 252 history rows) that the system has never seen. Edit them freely: drop clients, change profiles, rename tickers (rename the price column too), remove instruments.
+
+### What happens with unusual data
+
+- **Any tickers, any number of instruments.** The `adversarial` scenario aims each stress event at a role, not a name:
+  - the riskiest investment-grade bond is downgraded;
+  - the riskiest bond overall is downgraded to junk;
+  - emerging-market instruments are sanctioned;
+  - an equity crashes, and a commodity-linked asset jumps.
+
+  Each role is filled from asset class, sector and rating. An event no instrument can play is skipped.
+- **A mandate nothing can satisfy** (for example, an equity floor while every equity sector is excluded) is rejected at onboarding, with the conflicting limits named in the ledger (`ONBOARDING_REJECTED`). The other clients run normally.
+- **A bad file** (missing, invalid JSON, a risk profile outside 1–5, a ticker with no price column, non-positive prices, too little history) stops the run before anything is booked, with one line and exit code 2. For example:
+  `input error: client A1: risk_profile must be one of [1, 2, 3, 4, 5], got 9`
+- **Tests:** `tests/test_own_data.py` covers a renamed universe, an equity-only universe and malformed files. Results on our own unseen datasets are in [RESULTS.md §11](RESULTS.md).
 
 ## Architecture and execution flow
 

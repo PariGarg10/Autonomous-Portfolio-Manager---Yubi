@@ -304,3 +304,18 @@ holdings after it. `python -m apms explain --ledger out/adversarial/audit_ledger
 reconstructs that client's day from the ledger alone: CORP_HY is downgraded to 5, above C004's
 ceiling of 4, and is sold the same day (`DOWNGRADE_UNSUITABLE`, 0.34% → 0%).
 Same seed, same ledger head hash (tested).
+
+## 11. Evaluator-style runs on data the system has never seen
+
+Each run uses `python -m apms run-all` with the flags shown; see README, "Run on your own data".
+
+| data | flags | result (all four scenarios) |
+|---|---|---|
+| fresh dataset from `generate-data --seed 991 --days 300` (50 clients, 20 instruments, new prices) | `--clients --universe --prices --days 300` | PASS: 0 silent breaches, 0 unsuitable trades, 0 verifier rejections |
+| same, but 6 instruments removed (incl. the default fallen-angel, sanctions and shock targets) and 30 clients | `--clients --universe --prices --days 300` | PASS. Adversarial: 50 escalated client-days, the longest exactly the 5-day SLA |
+| every ticker renamed `X00`…`X19`, prices simulated from `--seed 5` | `--clients --universe --days 300 --seed 5` | PASS; every adversarial event still fired, on the instrument fitting its role |
+| `data/examples/clients_minimal.json` (5 clients, short-form mandates) | `--clients` | PASS |
+| missing file, invalid JSON, `risk_profile` 9, prices missing a ticker | — | stopped before trading with one `input error:` line, exit code 2 |
+
+Before the role-based fix, the second and third rows crashed: the adversarial scenario named default tickers. With the
+default data the fix changes nothing (the same ledger head hash, `6954cc787deba40c…`, for seed 42 adversarial).

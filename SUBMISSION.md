@@ -17,16 +17,18 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 **Trade-off:** risk control over alpha; targets sit 2pp inside limits.
 
 ## 3. User Interface
-`./run.sh` or `.\run.ps1` produces `out/report.html`: invariant tiles, benchmarks, calibration, per-client table. Every decision goes to a hash-chained ledger; `python -m apms explain` reconstructs any client-day with per-order reason codes.
+`./run.sh` or `.\run.ps1` produces `out/report.html`: invariant tiles, benchmarks, calibration, per-client table. Every decision goes to a hash-chained ledger; `python -m apms explain` reconstructs any client-day with reason codes.
+
+**Your own data:** `--clients`, `--universe`, `--prices` (formats and steps: README, "Run on your own data"). Stress events target roles, not tickers.
 
 ## 4. System Architecture & Technical Approach
-- **Formulation:** max μᵀw − γ/2·wᵀΣw − κ‖x−x₀‖², s.t. linear mandate constraints (eligibility, bands, liquidity, risk score) and vol budget wᵀΣw ≤ σ².
+- **Formulation:** max μᵀw − γ/2·wᵀΣw − κ‖x−x₀‖², s.t. linear mandate constraints and vol budget wᵀΣw ≤ σ².
 - **Solvers:** SLSQP, then min-variance, then a HiGHS LP point, with thinning buffers.
 - **Estimation:** Ledoit-Wolf, EWMA vol, Student-t VaR.
 - **Market:** 4-factor, 3-regime model with t(5) shocks, or real prices.
 - **Execution:** square-root impact, 10%-of-volume cap (a Compliance rule), T+1 settlement. Oversized forced sales escalate as *liquidity*.
-- **Single source of truth:** one pure `apply_batch()` simulates (Compliance) and books (Execution): approved state equals booked state bit for bit. HMAC plus digest rejects forged or stale batches.
-- **Independent verifier:** a second implementation, sharing no code, re-checks every batch before booking; disagreement refuses it. A mutation test (fees dropped from `apply_batch`) proves it catches common-mode bugs.
+- **Single source of truth:** one pure `apply_batch()` simulates (Compliance) and books (Execution): approved equals booked, bit for bit. HMAC rejects forged or stale batches.
+- **Independent verifier:** a second implementation, sharing no code, re-checks every batch before booking. A mutation test (fees dropped from `apply_batch`) proves it catches common-mode bugs.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 **Guaranteed:**
@@ -34,14 +36,14 @@ Fifty clients each hold an Investment Policy Statement (suitability, exclusions,
 - every end-of-day breach has a same-day escalation; mandate escalations last at most the 5-day SLA;
 - the ledger chain is intact and replay is deterministic.
 
-**Concurrency:** desks run on threads or processes, bit-identical for any count. Compliance signs the account-state hash; Execution books under per-account locks, rejects stale approvals, ignores re-deliveries.
+**Concurrency:** threads or processes, bit-identical for any count. Compliance signs the account-state hash; Execution books under per-account locks, rejects stale approvals, ignores re-deliveries.
 
 **Fails closed** (fault injection): crashed agents, NaN solvers, stale feeds, duplicate events: nothing unapproved booked, breaches still escalated.
 
-**Tested** (151 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, lookahead, ledger tampering.
+**Tested** (151 tests, 96% coverage, Hypothesis, CI): forged batches, 300% deposits, −95% crash, ledger tampering, unseen data.
 
 ## 6. Empirical Benchmarks
-50 clients, 504 days, fees 2–50 bps plus impact. **Fair benchmark:** rules-based model portfolio, same compliance gate, events and frictions, no research/risk/optimiser agents. Medians over 10 unseen seeds, agents vs benchmark, paired Wilcoxon p (`make bench`):
+50 clients, 504 days, fees 2–50 bps plus impact. **Fair benchmark:** rules-based model portfolio, same compliance gate, events and frictions. Medians over 10 unseen seeds, agents vs benchmark, paired Wilcoxon p (`make bench`):
 
 | scenario | max DD | volatility | CAGR |
 |---|---|---|---|
@@ -54,10 +56,10 @@ Sharpe n.s. All 40 runs: 0 silent breaches, 0 unsuitable trades.
 
 - **Risk-matched** (benchmark de-levered to agents' vol, seed-42 crash): drawdown 8.4% vs 9.4%, CAGR 13.6% vs 10.7%.
 - **Calibration:** VaR99 passes Kupiec for 50/50 clients in every scenario.
-- **Ablation:** without the RiskAgent crash drawdown rises 12.1%→12.9% (p=.004); without the vol target Sharpe falls (p=.01).
+- **Ablation:** without the RiskAgent, crash drawdown rises (p=.004); without the vol target, Sharpe falls (p=.01).
 - **Honest loss:** calm markets: rules-based Sharpe higher (0.45 vs 0.38).
 - **Capacity** (firm 1×–1000×): impact under 1.5 bps up to $0.5bn; from $5bn liquidity binds; at $51bn Sharpe 1.26→1.01. Zero breaches at every size.
-- **Real prices** (ETF proxies, 2020-21, 2022-23; untuned): 0 breaches; 50/50 within vol target vs 1/50. Loss: 2020-21 lags at equal risk (late re-risking); VaR99 breaches ~2%.
+- **Real prices** (ETF proxies, 2020-21, 2022-23; untuned): 0 breaches; 50/50 within vol target vs 1/50. Loss: 2020-21 lags at equal risk; VaR99 breaches ~2%.
 
 ## 7. Trade-Off Analysis & Scalability
 **Measured (`make scale`):** 50 clients: 22 s on one process, 9 s on four; 500 clients: 217 s and 53 s (4.1×). Latency p50 13–18 ms.

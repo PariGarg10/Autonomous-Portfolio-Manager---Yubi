@@ -1,0 +1,7 @@
+[
+  {"client_id": "E01", "initial_capital": 1000000, "mandate": {"risk_profile": 1}},
+  {"client_id": "E02", "initial_capital": 250000, "mandate": {"risk_profile": 2, "excluded_sectors": ["tobacco"]}},
+  {"client_id": "E03", "initial_capital": 5000000, "monthly_withdrawal": 0.005, "mandate": {"risk_profile": 3}},
+  {"client_id": "E04", "initial_capital": 750000, "mandate": {"risk_profile": 4, "excluded_sectors": ["fossil_fuels", "defense"]}},
+  {"client_id": "E05", "initial_capital": 120000, "mandate": {"risk_profile": 5}}
+]

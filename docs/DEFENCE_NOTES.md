@@ -456,6 +456,73 @@ profile-4 client (rating ceiling 4). On day 151 CORP_HY is downgraded to 5; C004
 **Test:** after a CORP_IG downgrade, every conservative client that held it sells it the same day with
 `DOWNGRADE_UNSUITABLE` and ends at 0%. Balanced clients, whose ceiling allows it, keep it.
 
+## Evaluator's own data (unseen inputs)
+
+The brief says solutions are run "against out-of-sample data, stress workloads" and that hard-coded logic is
+disqualified. Expect the panel to run it on their own files, or to ask how you would.
+
+**How it accepts new data**
+- `--clients`, `--universe` and `--prices` replace the sample files. Any can be omitted, and then defaults are used. `--seed` gives a new simulated market and event schedule; `--days` sets the horizon.
+- The steps for an evaluator are in the README section "Run on your own data": file formats, Docker and local commands, Windows and Linux.
+- `generate-data --seed N` makes a fresh unseen dataset to edit.
+- Nothing in the agents or in Compliance knows any ticker.
+  - Suitability comes from each instrument's `risk_rating`, `sector` and `asset_class`.
+  - Mandates come from the client file.
+  - Liquidity and costs come from `adv_usd`, `cost_bps` and `settle_days`.
+  - Covariances and forecasts are estimated from the prices.
+
+**The bug I found by testing this, and the fix**
+- The `adversarial` scenario used to name default tickers (`CORP_IG` downgraded, `EQ_TECH` crashes...). With an evaluator's instrument list that lacked one, the run crashed with `KeyError: 'EQ_TECH'`.
+- Now each stress event targets a **role**, filled from the instruments' attributes:
+
+| event | role | chosen as |
+|---|---|---|
+| fallen angel (one notch down, later restored) | riskiest bond conservative books may hold | fixed income, rating ≤ 2, highest rating |
+| junk downgrade to 5 | riskiest remaining bond | fixed income, rating < 5, highest rating |
+| sanctions | emerging-market debt and equity | sector `emerging_markets` |
+| −35% single-name crash | riskiest equity | equity, highest rating |
+| +45% jump | most commodity-linked equity | equity, largest commodity factor beta |
+| +30% jump | most commodity-linked alternative | alternative, largest commodity factor beta |
+
+- The default instrument fills each role when present, so the default results are identical: same ledger head hash. If no instrument can play a role, that event is skipped (logged nowhere, because it never happened) rather than crashing.
+
+| decision | why | alternative rejected |
+|---|---|---|
+| Role-based events | Tests the same risk (a downgrade of what conservative clients hold) on any universe | Random tickers: a downgrade of a fund nobody holds tests nothing |
+| Default fund preferred for its role | Every published number stays reproducible | Re-deriving from attributes always: it could pick a different fund and change RESULTS |
+| Skip an unplayable event | An equity-only universe has no bond to downgrade; inventing one would be wrong | Failing the run: punishes valid input |
+| Bad input → one line `input error: ...`, exit code 2, nothing booked | An evaluator sees what is wrong in their file; 2 is distinct from 1 (an invariant failed) | A Python traceback: looks like a crash of the system, not of the input |
+| Unsatisfiable mandate → rejected at onboarding with named conflicts, other clients run | Same as a real firm: you can't accept a mandate you can't honour | Failing the whole run, or silently relaxing it |
+
+**Proof**
+- `tests/test_own_data.py` (6 tests): renamed universe (all events still land, end-to-end run passes), equity-only universe (bond events skipped, EM equity sanction kept), and three malformed files.
+- RESULTS §11: a fresh dataset, a 14-instrument / 30-client dataset and a renamed universe. All PASS in all four scenarios.
+
+**Q: What if our prices have gaps or a different calendar?**
+- Any calendar works: rows are trading days, and the first column is only a label.
+- Missing or non-positive prices are refused with an `input error`, because guessing a price would be making up data.
+- A row identical to the previous one for every instrument is treated as a stuck feed: trading halts that day (fail closed).
+
+**Q: What if our universe has 200 instruments?**
+- It runs, with no code change. The cost grows with the optimiser: SLSQP is O(n³) per solve.
+- RESULTS §6 measures the client dimension; SUBMISSION §7 names the fix for the instrument dimension (factor covariance and OSQP).
+
+**Q: What if our clients' mandates are tighter than any portfolio allows?**
+That client is rejected at onboarding with the reason, for example `CLASS_FLOOR:equity vs ELIGIBILITY`, and everyone else runs. If it becomes infeasible later (a downgrade), it is escalated the same day, with the conflict named.
+
+**Q: Could you have overfitted to your sample data?**
+- The parameters were set on seed 42 and checked on 10 unseen seeds (1000–1009), on real prices with no tuning, and on the evaluator-style datasets above.
+- The safety invariants held in all of them. Performance claims are made only where the unseen seeds show significance.
+
+**Live:**
+```bash
+python -m apms generate-data --out my --seed 991 --days 300
+```
+```bash
+python -m apms run-all --clients my/clients.json --universe my/universe.json --prices my/prices.csv --days 300 --out out_my
+```
+Then set one `risk_profile` to 9 and re-run to show the `input error` line.
+
 ## Engineering questions
 
 **Q: Reproducibility?**
@@ -493,3 +560,4 @@ For each: what the symptom was, how you found it, and the fix.
 3. `python -m apms verify-ledger out\adversarial\audit_ledger.jsonl` prints valid. Edit one character and run it again: invalid.
 4. `python -m apms explain --ledger out\adversarial\audit_ledger.jsonl --client C004 --day 151`: CORP_HY is downgraded and C004 sells it the same day, with reason `DOWNGRADE_UNSUITABLE`.
 5. In `out\random\audit_ledger.jsonl`, find a `MANDATE_AMENDED` entry: it names the conflict and the minimal change (cap 25% → 28%).
+6. Run on fresh data: `python -m apms generate-data --out my --seed 991 --days 300`, then `run-all --clients my\clients.json --universe my\universe.json --prices my\prices.csv --days 300 --out out_my` (see "Evaluator's own data").
