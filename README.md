@@ -36,7 +36,7 @@ This builds a pinned image (base image pinned by digest, every wheel pinned by h
 
 Total time is under a minute on 4 cores (about 20s build, about 25s for the simulations). The exit code is non-zero if any invariant fails.
 
-Run the 145-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
+Run the 151-test suite (unit, property-based, edge-case, concurrency, fault-injection, verifier, execution-realism, analytics and end-to-end invariant tests; about 6 minutes; 96% line coverage) with:
 
 ```bash
 make test
@@ -87,6 +87,11 @@ docker run --rm -v "$PWD/out:/app/out" apms:latest python -m apms verify-ledger 
 `--clients`, `--universe` and `--prices` accept your own data. The formats are those of `data/clients.json`
 (a mandate may be shorthand: `{"risk_profile": 3, "excluded_sectors": ["tobacco"]}`), `data/universe.json`, and
 a price CSV with one column per ticker (the leading rows are history visible to the agents).
+Any instrument list works, with any tickers: the adversarial scenario aims each stress event at a *role*
+(the riskiest investment-grade bond is downgraded, emerging-market names are sanctioned, an equity crashes),
+filled from the instruments' asset class, sector and rating, and skips an event no instrument can play. A bad
+file stops the run with a one-line `input error: ...` (exit code 2) instead of a traceback
+(`tests/test_own_data.py`).
 
 ## Architecture and execution flow
 

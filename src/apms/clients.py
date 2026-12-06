@@ -38,6 +38,8 @@ def mandate_for_profile(
     single_override: float | None = None,
     min_cash: float | None = None,
 ) -> Mandate:
+    if profile not in _TEMPLATES:
+        raise ValueError(f"client {client_id}: risk_profile must be one of {sorted(_TEMPLATES)}, got {profile!r}")
     t = _TEMPLATES[profile]
     cash_lo = t["bands"][C][0]
     return Mandate(

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .clients import ClientSpec
+from .domain import AssetClass
 from .market import STRESS
 from .universe import ReferenceData
 
@@ -91,22 +92,7 @@ def build_scenario(name: str, clients: list[ClientSpec], ref: ReferenceData, n_d
             sc.forced_regimes[d] = STRESS
 
     if name == "adversarial":
-        sc.add(day(0.30), RatingChange("CORP_IG", 3))  # fallen angel for conservative books
-        sc.add(day(0.30), RatingChange("CORP_HY", 5))
-        sc.add(day(0.40), Restriction("EM_DEBT", True))  # sanctions
-        sc.add(day(0.40), Restriction("EQ_EM", True))
-        for cid in rng.choice(ids, size=min(10, len(ids)), replace=False):
-            spec = next(c for c in clients if c.client_id == cid)
-            sc.add(day(0.52), ProfileChange(str(cid), max(1, spec.mandate.risk_profile - 2)))
-        for cid in rng.choice(ids, size=min(15, len(ids)), replace=False):
-            sc.add(day(0.60), CashFlow(str(cid), -0.40))  # liquidity run
-        for cid in rng.choice(ids, size=min(10, len(ids)), replace=False):
-            sc.add(day(0.62), CashFlow(str(cid), 1.50))  # deposit flood (cash band breach)
-        sc.price_shocks.setdefault(day(0.70), {})[ref.index["EQ_TECH"]] = -0.35
-        sc.price_shocks.setdefault(day(0.70), {})[ref.index["EQ_ENGY"]] = 0.45
-        sc.price_shocks.setdefault(day(0.71), {})[ref.index["GOLD"]] = 0.30
-        sc.add(day(0.90), Restriction("EM_DEBT", False))
-        sc.add(day(0.92), RatingChange("CORP_IG", 2))
+        _adversarial_events(sc, clients, ids, ref, day, rng)
 
     if name == "random":
         tickers = list(ref.tickers)
@@ -133,3 +119,51 @@ def build_scenario(name: str, clients: list[ClientSpec], ref: ReferenceData, n_d
         for d in range(s, min(n_days, s + int(rng.integers(10, 60)))):
             sc.forced_regimes[d] = STRESS
     return sc
+
+
+# ------------------------------------------------------------------ adversarial
+# Each stress event targets an instrument *role*. The default universe's instrument for
+# that role is used when present; with a user-supplied universe the role is filled from
+# the instruments' attributes, and an event whose role nobody can play is skipped.
+def _role(ref: ReferenceData, preferred: str, candidates, key, exclude=()) -> str | None:
+    if preferred in ref.index and preferred not in exclude:
+        return preferred
+    pool = [i for i in ref.instruments if candidates(i) and i.ticker not in exclude]
+    return max(pool, key=key).ticker if pool else None
+
+
+def _adversarial_events(sc: Scenario, clients: list[ClientSpec], ids: list[str], ref: ReferenceData,
+                        day, rng: np.random.Generator) -> None:
+    fi = lambda i: i.asset_class is AssetClass.FIXED_INCOME  # noqa: E731
+    eq = lambda i: i.asset_class is AssetClass.EQUITY  # noqa: E731
+    rating = lambda i: (i.risk_rating, i.ticker)  # noqa: E731
+    commodity = lambda i: (i.factor_betas[3] if len(i.factor_betas) > 3 else 0.0, i.ticker)  # noqa: E731
+    # Fallen angel: the riskiest bond conservative books may still hold (rating <= 2) drops a notch.
+    angel = _role(ref, "CORP_IG", lambda i: fi(i) and i.risk_rating <= 2, rating)
+    junk = _role(ref, "CORP_HY", lambda i: fi(i) and i.risk_rating < 5, rating, exclude={angel})
+    em_debt = _role(ref, "EM_DEBT", lambda i: fi(i) and i.sector == "emerging_markets", rating)
+    em_eq = _role(ref, "EQ_EM", lambda i: eq(i) and i.sector == "emerging_markets", rating)
+    if angel:
+        r0 = int(ref.ratings[ref.index[angel]])
+        sc.add(day(0.30), RatingChange(angel, min(5, r0 + 1)))
+        sc.add(day(0.92), RatingChange(angel, r0))
+    if junk:
+        sc.add(day(0.30), RatingChange(junk, 5))
+    for t in (em_debt, em_eq):  # sanctions
+        if t:
+            sc.add(day(0.40), Restriction(t, True))
+    for cid in rng.choice(ids, size=min(10, len(ids)), replace=False):
+        spec = next(c for c in clients if c.client_id == cid)
+        sc.add(day(0.52), ProfileChange(str(cid), max(1, spec.mandate.risk_profile - 2)))
+    for cid in rng.choice(ids, size=min(15, len(ids)), replace=False):
+        sc.add(day(0.60), CashFlow(str(cid), -0.40))  # liquidity run
+    for cid in rng.choice(ids, size=min(10, len(ids)), replace=False):
+        sc.add(day(0.62), CashFlow(str(cid), 1.50))  # deposit flood (cash band breach)
+    crash = _role(ref, "EQ_TECH", eq, rating)
+    spike = _role(ref, "EQ_ENGY", eq, commodity, exclude={crash})
+    metal = _role(ref, "GOLD", lambda i: i.asset_class is AssetClass.ALTERNATIVE, commodity)
+    for d, t, move in ((day(0.70), crash, -0.35), (day(0.70), spike, 0.45), (day(0.71), metal, 0.30)):
+        if t:
+            sc.price_shocks.setdefault(d, {})[ref.index[t]] = move
+    if em_debt:
+        sc.add(day(0.90), Restriction(em_debt, False))

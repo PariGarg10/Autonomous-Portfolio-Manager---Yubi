@@ -145,6 +145,15 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("--day", type=int, required=True)
 
     args = p.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as e:
+        # Bad input files: say what is wrong instead of printing a traceback.
+        print(f"input error: {e}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(args) -> int:
     if args.cmd == "run-all":
         return cmd_run(args, list(SCENARIOS))
     if args.cmd == "run":
